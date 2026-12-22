@@ -9,6 +9,10 @@ inputs:
     description: SHA-256 of the desktop inputs prepared on Linux x64
     required: false
     default: ''
+outputs:
+  rust-version:
+    description: Installed Rust version for the Cargo cache
+    value: ${{ steps.rust.outputs.version }}
 runs:
   using: composite
   steps:
@@ -52,14 +56,3 @@ runs:
           rustup target add "${targets[@]}"
         fi
         echo "version=$(rustc -V | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
-    - name: Cache Cargo downloads and compiled dependencies
-      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-      with:
-        path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          src-tauri/target/**/release/.fingerprint
-          src-tauri/target/**/release/build
-          src-tauri/target/**/release/deps
-          !src-tauri/target/**/release/*/fairedit-*
-        key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.version }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/**/Cargo.toml', '.github/actions/desktop/action.yml') }}

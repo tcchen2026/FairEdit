@@ -39,8 +39,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/desktop
+        id: desktop
         with:
           targets: aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu,aarch64-pc-windows-gnullvm
+      - name: Cache Cargo downloads and compiled dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with: &cargo-cache
+          path: &cargo-paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            src-tauri/target/**/release/.fingerprint
+            src-tauri/target/**/release/build
+            src-tauri/target/**/release/deps
+            !src-tauri/target/**/release/*/fairedit-*
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/**/Cargo.toml') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-
       - name: Cache LLVM-MinGW
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -163,9 +176,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/desktop
+        id: desktop
         with:
           inputs-sha256: ${{ needs.linux.outputs.archive }}
           targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Restore Cargo downloads and compiled dependencies
+        id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with: *cargo-cache
       - name: Build both Rust targets and merge the universal binaries
         env:
           FAIREDIT_MANIFEST_SHA256: ${{ needs.linux.outputs.manifest }}
@@ -174,6 +192,12 @@ jobs:
           python3 -B tests/macos.py
           ./scripts/macos.sh --prepare
           ./build.sh --release
+      - name: Save Cargo dependencies before signing
+        if: steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
       - name: Package the universal app and notarize release builds
         id: disk
         env:
