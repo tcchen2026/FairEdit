@@ -1,8 +1,8 @@
 """Layout for the two Finder items. Run dmgbuild from the repository root."""
 
+# Leave the signed bundle untouched. Hiding its extension writes FinderInfo.
 files = [defines["app"]]
 symlinks = {"Applications": "/Applications"}
-hide_extensions = ["FairEdit.app"]
 icon = defines["app"] + "/Contents/Resources/FairEdit.icns"
 format = "UDZO"
 filesystem = "HFS+"

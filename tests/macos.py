@@ -68,7 +68,8 @@ class MacBundleTest(unittest.TestCase):
                               init_globals={"defines": {"app": str(self.app)}})
         self.assertEqual(disk["files"], [str(self.app)])
         self.assertEqual(disk["symlinks"], {"Applications": "/Applications"})
-        self.assertEqual(disk["hide_extensions"], [self.app.name])
+        for option in ("hide_extensions", "hide"):
+            self.assertNotIn(self.app.name, disk.get(option, []))
         self.assertEqual(set(disk["icon_locations"]), {self.app.name, "Applications"})
         self.assertTrue(Path(disk["icon"]).is_file())
         background = PACKAGING.parents[1] / disk["background"]

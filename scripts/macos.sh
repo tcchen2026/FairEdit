@@ -99,7 +99,11 @@ hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" "$dmg" >/de
 mounted=true
 [[ $(readlink "$volume/Applications") == /Applications ]]
 [[ -s "$volume/.DS_Store" && -s "$volume/.background.tiff" ]]
-codesign --verify --deep --strict "$volume/FairEdit.app"
+if ! codesign --verify --deep --strict --verbose=2 "$volume/FairEdit.app"; then
+    # Show attribute names without dumping their contents into the build log.
+    /usr/bin/xattr -r "$volume/FairEdit.app" >&2 || true
+    exit 1
+fi
 cmp out/payload/faird-linux.xz "$volume/FairEdit.app/Contents/Resources/faird-linux.xz"
 hdiutil detach "$volume"
 mounted=false
