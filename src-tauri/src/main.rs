@@ -701,7 +701,17 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("Cannot launch FairEdit");
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    app.run(|_, event| {
+        if let tauri::RunEvent::ExitRequested { code: None, .. } = event {
+            // Tao can wait for a redraw indefinitely on a non-interactive
+            // desktop. Wry sends this event after destroying the last window,
+            // once every close check has completed.
+            // SAFETY: this is the Win32 message loop's own thread.
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
+        }
+    });
+    #[cfg(not(any(windows, target_os = "macos")))]
     app.run(|_, _| {});
     #[cfg(target_os = "macos")]
     finder::run(app);
