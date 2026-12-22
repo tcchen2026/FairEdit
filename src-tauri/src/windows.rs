@@ -151,6 +151,11 @@ pub async fn window_action(
         }
         "drag" => window.start_dragging(),
         "destroy" => window.destroy(),
+        "keep" => {
+            #[cfg(target_os = "macos")]
+            window.state::<crate::finder::Quitting>().cancel();
+            Ok(())
+        }
         "title" => window.set_title(&title.ok_or("Missing title.")?),
         _ => return Err("Unknown window action.".into()),
     }

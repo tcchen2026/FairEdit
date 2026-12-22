@@ -11,6 +11,7 @@ export const win = {
   },
   create: () => invoke<void>('new_window'),
   destroy: () => control('destroy'),
+  keep: () => control('keep'),
   minimize: () => control('minimize'),
   toggleMaximize: () => control('maximize'),
   drag: () => control('drag'),

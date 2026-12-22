@@ -30,7 +30,7 @@ With no argument the welcome screen offers **Open File**, **Open Folder**, **Con
 
 Choose **File → New Window** or press **Ctrl+Shift+N** (**Cmd+Shift+N** on macOS) to work in another folder or on another machine. Windows share one FairEdit desktop process per operating system account. Each keeps its own tabs, terminals, SSH session and transfer. Opening another file from the system file manager or launching FairEdit again creates another window. Up to 32 windows can be open at once.
 
-On macOS, right-click the running FairEdit icon in the Dock to choose **New Window** or **Recent Folders**. The latter offers up to ten local and SSH folders. Closing the last window keeps the Dock menu available. Click the icon to reopen an empty window.
+On macOS, right-click the running FairEdit icon in the Dock to choose **New Window** or **Recent Folders**. The latter offers up to ten local and SSH folders. Closing the last window keeps the Dock menu available. Click the icon to reopen an empty window. **Quit** checks each window for unsaved edits and running terminals.
 
 ### Browsing tabs
 

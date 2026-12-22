@@ -7,9 +7,15 @@ use objc2::{
     runtime::{AnyObject, Sel},
     sel, DefinedClass, MainThreadOnly,
 };
-use objc2_app_kit::{NSApplication, NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeFileURL};
+use objc2_app_kit::{
+    NSApplication, NSApplicationTerminateReply, NSMenu, NSMenuItem, NSPasteboard,
+    NSPasteboardTypeFileURL,
+};
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
-use std::cell::RefCell;
+use std::{
+    cell::RefCell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use tauri::{App, AppHandle, Manager, RunEvent, Url};
 
 const MAX_OPEN: usize = 8;
@@ -125,6 +131,45 @@ define_class!(
     }
 );
 
+// AppKit normally terminates without asking each window to close. Route Quit
+// through the same unsaved-edit and running-terminal checks as a window close.
+#[derive(Default)]
+pub struct Quitting(AtomicBool);
+
+impl Quitting {
+    pub fn cancel(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+extern "C-unwind" fn should_terminate(
+    _: &AnyObject,
+    _: Sel,
+    app: &NSApplication,
+) -> NSApplicationTerminateReply {
+    let provider = app.servicesProvider();
+    let Some(service) = provider
+        .as_ref()
+        .and_then(|p| p.downcast_ref::<FairEditFolderService>())
+    else {
+        return NSApplicationTerminateReply::TerminateNow;
+    };
+    let handle = &service.ivars().app;
+    let windows = handle.webview_windows();
+    if windows.is_empty() {
+        return NSApplicationTerminateReply::TerminateNow;
+    }
+    let quitting = handle.state::<Quitting>();
+    if !quitting.0.swap(true, Ordering::AcqRel) {
+        for window in windows.values() {
+            if window.close().is_err() {
+                quitting.cancel();
+            }
+        }
+    }
+    NSApplicationTerminateReply::TerminateCancel
+}
+
 // Tauri owns the application delegate. Supply its optional Dock method without
 // replacing the delegate or changing its document and lifecycle callbacks.
 extern "C-unwind" fn dock_menu(_: &AnyObject, _: Sel, app: &NSApplication) -> *mut NSMenu {
@@ -189,6 +234,7 @@ extern "C-unwind" fn dock_menu(_: &AnyObject, _: Sel, app: &NSApplication) -> *m
 
 pub fn run(app: App) {
     let main = MainThreadMarker::new().expect("AppKit must run on the main thread");
+    app.manage(Quitting::default());
     let service = FairEditFolderService::alloc(main).set_ivars(Service {
         app: app.handle().clone(),
         pending: RefCell::default(),
@@ -217,6 +263,25 @@ pub fn run(app: App) {
             {
                 eprintln!("Could not register the FairEdit Dock menu.");
             }
+            // applicationShouldTerminate: returns an NSUInteger on both Mac targets.
+            let quit = std::mem::transmute::<
+                extern "C-unwind" fn(
+                    &AnyObject,
+                    Sel,
+                    &NSApplication,
+                ) -> NSApplicationTerminateReply,
+                objc2::runtime::Imp,
+            >(should_terminate);
+            if !ffi::class_addMethod(
+                std::ptr::from_ref(object.class()).cast_mut(),
+                sel!(applicationShouldTerminate:),
+                quit,
+                c"Q@:@".as_ptr(),
+            )
+            .as_bool()
+            {
+                eprintln!("Could not register FairEdit's Quit handler.");
+            }
         }
     }
     app.run(move |handle, event| match event {
@@ -231,7 +296,7 @@ pub fn run(app: App) {
         // Keep the Dock menu available when the user closes the last window.
         RunEvent::ExitRequested {
             code: None, api, ..
-        } => api.prevent_exit(),
+        } if !handle.state::<Quitting>().0.load(Ordering::Acquire) => api.prevent_exit(),
         _ => (),
     });
 }

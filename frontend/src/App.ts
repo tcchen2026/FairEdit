@@ -244,10 +244,9 @@ export class App {
     return (await promptUser('Close workspace?', body, 'Close workspace')) !== null
   }
   async quit() {
-    if (await this.leave()) {
-      await this.connection.end()
-      await win.destroy()
-    }
+    if (!(await this.leave())) return win.keep()
+    await this.connection.end()
+    await win.destroy()
   }
   private async openRecent(item: Recent) {
     const ws = this.workspace

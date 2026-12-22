@@ -89,7 +89,8 @@ impl Desktop {
             remote.cancel_picker();
         }
         let active = self.backend.lock().unwrap().take();
-        if let Some(active) = active {
+        // Local sidecars shut down on EOF and clean up their own PTYs.
+        if let Some(active) = active.filter(|_| self.remote.is_some()) {
             active.connection.stop();
         }
     }
@@ -399,8 +400,13 @@ fn paste(window: WebviewWindow) -> Result<bool, String> {
         })
         .map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
+    let parent = window.clone();
+    #[cfg(target_os = "macos")]
     window
-        .run_on_main_thread(|| {
+        .run_on_main_thread(move || {
+            if !parent.is_focused().unwrap_or(false) {
+                return;
+            }
             if let Some(main) = objc2_foundation::MainThreadMarker::new() {
                 let app = objc2_app_kit::NSApplication::sharedApplication(main);
                 // SAFETY: paste: is AppKit's standard one-argument action.

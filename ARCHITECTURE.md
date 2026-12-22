@@ -48,7 +48,7 @@ The [launcher](src-tauri/src/instance.rs) resolves relative local paths before f
 
 The [window registry](src-tauri/src/windows.rs) assigns up to 32 live windows distinct, non-reused labels. It installs state before the WebView loads. Every workspace command obtains its state from the invoking WebView. A session number also has to match the active backend in that window. Only the native launcher, picker or a verified history entry can grant a local path. **New Window** always creates an empty local window. A window cannot name another window as the target of a title, close or other control request.
 
-Each window owns its connection, picker, transfer slot, editor models and close confirmation. Destroying one window retires its label immediately and releases its resources outside the window destruction callback. On macOS, Finder and the Dock use the same native window creation path. The Dock reads a bounded in-memory snapshot of recent folders and checks the selected entry again before opening it.
+Each window owns its connection, picker, transfer slot, editor models and close confirmation. Destroying one window retires its label immediately and releases its resources outside the window destruction callback. On macOS, Finder and the Dock use the same native window creation path. The Dock reads a bounded in-memory snapshot of recent folders and checks the selected entry again before opening it. AppKit Quit requests pass through each window’s normal close checks. Cancelling in any window keeps the application running.
 
 ### Workspace selection and history
 
