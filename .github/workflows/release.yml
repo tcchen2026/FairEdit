@@ -52,8 +52,19 @@ jobs:
             src-tauri/target/**/release/build
             src-tauri/target/**/release/deps
             !src-tauri/target/**/release/*/fairedit-*
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/**/Cargo.toml') }}${{ runner.os == 'Linux' && '-jammy' || '' }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/**/Cargo.toml') }}${{ runner.os == 'Linux' && '-jammy-v2' || '' }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-
+      - name: Cache Windows installer dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            src-tauri/target/**/setup/.fingerprint/*
+            src-tauri/target/**/setup/build/*
+            src-tauri/target/**/setup/deps/*
+            !src-tauri/target/**/setup/*/fairedit*
+            !src-tauri/target/**/setup/*/libfairedit*
+          key: cargo-setup-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/**/Cargo.toml') }}
+          restore-keys: cargo-setup-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-
       - name: Cache LLVM-MinGW
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -66,7 +77,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: tmp/linux-jammy/*/sysroot
-          key: jammy-${{ steps.sdk.outputs.month }}-${{ hashFiles('scripts/linux.sh') }}
+          key: jammy-${{ steps.sdk.outputs.month }}-sysroot-v1
+          restore-keys: jammy-${{ steps.sdk.outputs.month }}-
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: faird/go.mod

@@ -18,9 +18,9 @@ The tag uses the UTC commit date and the first six hex digits of the commit ID. 
 
 Each desktop verifies the common payload manifest, archive, entry offsets, ELF headers and member digests. Linux extracts the matching native `faird` from that payload. The other desktops ship a native backend alongside the Linux archive.
 
-The workflow caches Cargo downloads and compiled dependencies by runner OS, CPU, Rust version, Cargo manifests and lockfile. When dependencies change, Cargo can reuse compatible crates from the same platform and Rust version. The Mac job saves the cache after both targets build, before signing, so a packaging or notarization failure leaves the compiled dependencies available for a retry.
+The workflow caches Cargo downloads and compiled dependencies by runner OS, CPU, Rust version, Cargo manifests and lockfile. The Windows installer's `setup` profile has its own dependency cache. On Linux the target linker is passed through target-only Rust flags so both architectures can reuse the host's build scripts and procedural macros. The Mac job saves the cache after both targets build, before signing, so a packaging or notarization failure leaves the compiled dependencies available for a retry.
 
-The workflow also caches Go modules and builds, the pnpm store and Mac packaging wheels. The LLVM-MinGW cache key includes its version and pinned digest. The two Ubuntu sysroots refresh monthly or when the Linux build script changes. Shared inputs come from the same run. Signing credentials and finished packages stay outside the cache.
+The runner refreshes its Ubuntu package indexes on every build. It reuses cached `.deb` files only when their SHA-256 digests match the current APT plan. The two Ubuntu 22.04 sysroots have a separate monthly cache. The workflow also caches Go modules and builds, the pnpm store and Mac packaging wheels. The LLVM-MinGW cache key includes its version and pinned digest. Shared inputs come from the same run. Signing credentials and finished packages stay outside the cache.
 
 ## macOS credentials
 

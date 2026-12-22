@@ -70,7 +70,11 @@ exec clang --target="$CARGO_BUILD_TARGET" --sysroot="$PKG_CONFIG_SYSROOT_DIR" -f
 EOF
 chmod +x "$sdk/cc"
 target=${CARGO_BUILD_TARGET//-/_}
-export "CARGO_TARGET_${target^^}_LINKER=$sdk/cc" "CC_$target=$sdk/cc" "AR_$target=llvm-ar"
+export "CC_$target=$sdk/cc" "AR_$target=llvm-ar"
+# With an explicit build target, rustflags apply only to target crates.
+# A host-triple linker setting would also change the fingerprints of build
+# scripts and proc macros shared by the x86-64 and ARM64 builds.
+export CARGO_ENCODED_RUSTFLAGS="-Clinker=$sdk/cc"
 export CARGO_PROFILE_RELEASE_STRIP=symbols
 desktop-file-validate packaging/linux/fairedit.desktop
 ./build.sh --release
