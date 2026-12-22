@@ -1,0 +1,152 @@
+.settings-dialog {
+  width: min(635px, 94vw);
+  max-width: none;
+  height: min(558px, 94vh);
+  max-height: 94vh;
+  padding: 0;
+}
+.settings-dialog[open] {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;
+}
+.settings-dialog .dialog-heading {
+  margin: 14px 16px 7px 22px;
+}
+#settings-scopes,
+.settings-location,
+.settings-actions,
+.setting-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+#settings-scopes {
+  padding: 0 18px;
+  gap: 10px;
+  border-bottom: 1px solid var(--border);
+}
+#settings-scopes button {
+  display: block;
+  padding: 9px 6px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--dim);
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+#settings-scopes [aria-pressed='true'] {
+  color: var(--em);
+  border-bottom-color: var(--accent);
+  opacity: 1;
+}
+.settings-location {
+  padding: 5px 17px 5px 22px;
+  background: var(--bg);
+  gap: 8px;
+}
+#settings-path {
+  font:
+    11px 'JetBrains Mono',
+    monospace;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  unicode-bidi: plaintext;
+  text-align: left;
+  user-select: text;
+  -webkit-user-select: text;
+  flex: 1;
+}
+#settings-reload {
+  color: var(--dim);
+  height: 25px;
+  width: 25px;
+}
+#settings-fields {
+  overflow: auto;
+  min-height: 0;
+  padding: 4px 22px 12px;
+}
+.setting-row {
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 60px;
+  position: relative;
+  padding: 6px 0;
+}
+.setting-row + .setting-row {
+  border-top: 1px solid var(--border);
+}
+.setting-row.overridden::before {
+  position: absolute;
+  content: '';
+  width: 2px;
+  left: -11px;
+  height: 28px;
+  background: var(--accent);
+}
+.setting-row span {
+  display: grid;
+  gap: 4px;
+}
+.setting-row strong {
+  color: var(--em);
+  font-weight: 500;
+}
+.setting-row small,
+.settings-note {
+  color: var(--dim);
+  font-size: 12px;
+}
+.setting-row select {
+  color: var(--fg);
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font: inherit;
+  width: 188px;
+  padding: 6px;
+  flex-shrink: 0;
+}
+.setting-row select:focus {
+  outline: 1px solid var(--accent);
+}
+.settings-actions {
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding: 14px 20px;
+}
+#settings-reset {
+  color: var(--accent);
+}
+#settings-save {
+  min-width: 88px;
+}
+@media (max-height: 565px) {
+  .settings-dialog .dialog-heading {
+    margin-block: 8px 0;
+  }
+  .setting-row small {
+    display: none;
+  }
+  .setting-row {
+    min-height: 43px;
+    padding-block: 4px;
+  }
+  .settings-actions {
+    padding-block: 9px;
+  }
+}
+.settings-note,
+#settings-error {
+  padding-block: 14px;
+  overflow-wrap: anywhere;
+}
+#settings-error {
+  color: var(--red);
+  margin: 0 22px;
+  max-height: 69px;
+  overflow: auto;
+}

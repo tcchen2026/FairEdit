@@ -1,0 +1,30 @@
+{
+  "name": "fairedit",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "scripts": {
+    "build:ui": "tsc --noEmit && vite build frontend --outDir ../dist --emptyOutDir",
+    "build": "./build.sh",
+    "start": "./out/fairedit",
+    "test:navigation": "node tests/navigation.mjs",
+    "test:ui": "tsc --noEmit && node --test tests/rows.mjs tests/preview.mjs tests/terminal.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.6",
+    "@fontsource/jetbrains-mono": "^5.2.6",
+    "@tauri-apps/api": "^2.8.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "marked": "14.0.0",
+    "monaco-editor": "0.55.1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "prettier": "3.6.2",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0"
+  }
+}

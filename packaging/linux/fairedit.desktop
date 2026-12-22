@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=FairEdit
+GenericName=Text Editor
+Comment=Open local and SSH workspaces
+Exec=fairedit %f
+Icon=fairedit
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;
+Terminal=false
+StartupWMClass=Fairedit

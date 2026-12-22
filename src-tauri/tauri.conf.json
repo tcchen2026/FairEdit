@@ -1,0 +1,62 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FairEdit",
+  "identifier": "dev.fairedit.desktop",
+  "version": "0.1.0",
+  "build": { "frontendDist": "../dist" },
+  "app": {
+    "windows": [{
+      "create": false,
+      "title": "FairEdit", "width": 1350, "height": 850,
+      "minWidth": 740, "minHeight": 460, "center": true,
+      "decorations": false, "dragDropEnabled": false,
+      "backgroundColor": "#000000", "visible": false
+    }],
+    "security": {
+      "capabilities": [{
+        "identifier": "local",
+        "windows": ["main"],
+        "permissions": [
+          "core:event:allow-listen", "core:event:allow-unlisten",
+          "core:window:allow-minimize", "core:window:allow-toggle-maximize",
+          "core:window:allow-start-dragging", "core:window:allow-close",
+          "core:window:allow-destroy", "core:window:allow-set-title",
+          "core:window:allow-show", "core:window:allow-is-maximized"
+        ]
+      }],
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; script-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.png"],
+    "fileAssociations": [
+      {"name": "Markdown", "ext": ["md", "markdown"], "contentTypes": ["net.daringfireball.markdown"], "role": "Editor", "rank": "Alternate"},
+      {"name": "Plain Text", "ext": ["txt"], "contentTypes": ["public.plain-text"], "role": "Editor", "rank": "Alternate"},
+      {"name": "Log", "ext": ["log"], "contentTypes": ["public.log", "dev.fairedit.log"], "role": "Editor", "rank": "Alternate"},
+      {"name": "C Source", "ext": ["c"], "contentTypes": ["public.c-source"], "role": "Editor", "rank": "Alternate"},
+      {"name": "C Header", "ext": ["h"], "contentTypes": ["public.c-header"], "role": "Editor", "rank": "Alternate"},
+      {"name": "C++ Source", "ext": ["cpp", "cc", "cxx"], "contentTypes": ["public.c-plus-plus-source"], "role": "Editor", "rank": "Alternate"},
+      {"name": "C++ Header", "ext": ["hpp", "hh", "hxx"], "contentTypes": ["public.c-plus-plus-header"], "role": "Editor", "rank": "Alternate"},
+      {"name": "JavaScript", "ext": ["js"], "contentTypes": ["com.netscape.javascript-source"], "role": "Editor", "rank": "Alternate"},
+      {"name": "JavaScript Module", "ext": ["mjs", "cjs"], "contentTypes": ["dev.fairedit.javascript-module"], "role": "Editor", "rank": "Alternate"},
+      {"name": "JavaScript JSX", "ext": ["jsx"], "contentTypes": ["com.facebook.jsx"], "role": "Editor", "rank": "Alternate"},
+      {"name": "TypeScript", "ext": ["ts", "mts", "cts"], "contentTypes": ["com.microsoft.typescript"], "role": "Editor", "rank": "Alternate"},
+      {"name": "TypeScript JSX", "ext": ["tsx"], "contentTypes": ["com.microsoft.tsx"], "role": "Editor", "rank": "Alternate"},
+      {"name": "HTML", "ext": ["html", "htm"], "contentTypes": ["public.html"], "role": "Editor", "rank": "Alternate"},
+      {"name": "CSS", "ext": ["css"], "contentTypes": ["public.css"], "role": "Editor", "rank": "Alternate"},
+      {"name": "Go Source", "ext": ["go"], "contentTypes": ["org.golang.go-source"], "role": "Editor", "rank": "Alternate"},
+      {"name": "Rust Source", "ext": ["rs"], "contentTypes": ["org.rust-lang.rust"], "role": "Editor", "rank": "Alternate"},
+      {"name": "Python", "ext": ["py"], "contentTypes": ["public.python-script"], "role": "Editor", "rank": "Alternate"},
+      {"name": "Java Source", "ext": ["java"], "contentTypes": ["com.sun.java-source"], "role": "Editor", "rank": "Alternate"},
+      {"name": "Swift Source", "ext": ["swift"], "contentTypes": ["public.swift-source"], "role": "Editor", "rank": "Alternate"},
+      {"name": "Shell Script", "ext": ["sh"], "contentTypes": ["public.shell-script"], "role": "Editor", "rank": "Alternate"},
+      {"name": "JSON", "ext": ["json"], "contentTypes": ["public.json"], "role": "Editor", "rank": "Alternate"},
+      {"name": "JSON with Comments", "ext": ["jsonc"], "contentTypes": ["dev.fairedit.jsonc"], "role": "Editor", "rank": "Alternate"},
+      {"name": "YAML", "ext": ["yaml", "yml"], "contentTypes": ["public.yaml"], "role": "Editor", "rank": "Alternate"},
+      {"name": "TOML", "ext": ["toml"], "contentTypes": ["org.toml.toml"], "role": "Editor", "rank": "Alternate"},
+      {"name": "XML", "ext": ["xml"], "contentTypes": ["public.xml"], "role": "Editor", "rank": "Alternate"},
+      {"name": "SQL", "ext": ["sql"], "contentTypes": ["public.sql", "dev.fairedit.sql"], "role": "Editor", "rank": "Alternate"}
+    ]
+  }
+}

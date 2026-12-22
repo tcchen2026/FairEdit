@@ -1,0 +1,176 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Build all packages or publish them together
+        type: choice
+        default: build
+        options: [build, prerelease, release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fairedit-release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Shared Linux servers and x86-64 AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      manifest: ${{ steps.payload.outputs.sha256 }}
+      appimage: ${{ steps.appimage.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/desktop
+      - name: Build the shared faird payload first
+        id: payload
+        run: |
+          python3 -B scripts/payload.py build
+          echo "sha256=$(sha256sum out/payload/manifest.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: linux-inputs
+          path: |
+            out/payload/manifest.json
+            out/payload/faird-linux.xz
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+          overwrite: true
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev squashfs-tools
+      - name: Build the Linux desktop and AppImage
+        id: appimage
+        env:
+          FAIREDIT_PREBUILT: '1'
+          FAIREDIT_MANIFEST_SHA256: ${{ steps.payload.outputs.sha256 }}
+        run: |
+          ./build.sh --release
+          ./scripts/package.sh
+          echo "sha256=$(sha256sum out/release/FairEdit-Linux-x86_64.AppImage | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: out/release/FairEdit-Linux-x86_64.AppImage
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  windows:
+    name: Windows x64 installer
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      installer: ${{ steps.installer.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: linux-inputs
+          path: out/payload
+      - uses: ./.github/actions/desktop
+        with:
+          targets: x86_64-pc-windows-gnu
+      - name: Cross-build the desktop and package FairEditSetup.exe
+        id: installer
+        env:
+          FAIREDIT_PREBUILT: '1'
+          FAIREDIT_MANIFEST_SHA256: ${{ needs.linux.outputs.manifest }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+          ./scripts/windows.sh
+          echo "sha256=$(sha256sum out/release/FairEdit-Windows-x64.zip | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: out/release/FairEdit-Windows-x64.zip
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  macos:
+    name: macOS universal DMG
+    needs: [linux, windows]
+    runs-on: macos-26
+    timeout-minutes: 85
+    environment: release
+    outputs:
+      dmg: ${{ steps.disk.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: linux-inputs
+          path: out/payload
+      - uses: ./.github/actions/desktop
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build both Mac architectures with Xcode
+        env:
+          FAIREDIT_PREBUILT: '1'
+          FAIREDIT_MANIFEST_SHA256: ${{ needs.linux.outputs.manifest }}
+        run: |
+          xcodebuild -version
+          python3 -B tests/macos.py
+          ./scripts/macos.sh --prepare
+          ./build.sh --release
+      - name: Package the universal app and notarize release builds
+        id: disk
+        env:
+          FAIREDIT_SIGN: ${{ inputs.mode != 'build' || secrets.MACOS_DEVELOPER_ID_P12 != '' }}
+          MACOS_DEVELOPER_ID_P12: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          MACOS_DEVELOPER_ID_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          ./scripts/macos.sh
+          echo "sha256=$(shasum -a 256 out/release/FairEdit-macOS.dmg | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: out/release/FairEdit-macOS.dmg
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Publish all three clients
+    needs: [linux, windows, macos]
+    if: inputs.mode == 'prerelease' || inputs.mode == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: FairEdit-*
+          path: out/release
+          merge-multiple: true
+          skip-decompress: true
+      - name: Verify the downloads and publish from a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPIMAGE_SHA256: ${{ needs.linux.outputs.appimage }}
+          INSTALLER_SHA256: ${{ needs.windows.outputs.installer }}
+          DMG_SHA256: ${{ needs.macos.outputs.dmg }}
+          MODE: ${{ inputs.mode }}
+        run: python3 -B scripts/release.py

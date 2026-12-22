@@ -1,0 +1,91 @@
+"""Exercise the manual release logic without contacting GitHub or compiling packages."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import release
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = Path(directory.name)
+        self.env = {}
+        self.tag = "v2026.12.21-abcdef"
+        self.commit = "abcdef" + "0" * 34
+        for name, key in release.ASSETS.items():
+            file = self.folder / name
+            if name.endswith(".zip"):
+                with ZipFile(file, "w") as archive:
+                    archive.writestr("FairEditSetup.exe", b"sample setup")
+            else:
+                file.write_bytes(name.encode())
+            self.env[key] = hashlib.sha256(file.read_bytes()).hexdigest()
+        env = patch.dict(os.environ, self.env)
+        env.start()
+        self.addCleanup(env.stop)
+        self.files = release.downloads(self.folder)
+        self.draft = {
+            "isDraft": True,
+            "targetCommitish": self.commit,
+            "assets": [dict(name=f.name, size=f.stat().st_size) for f in self.files],
+        }
+
+    def attempt(self, mode, responses, success=False):
+        with patch.object(release, "gh", side_effect=responses) as gh:
+            if success:
+                release.publish(self.files, self.tag, self.commit, mode)
+            else:
+                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                    release.publish(self.files, self.tag, self.commit, mode)
+                self.assertNotIn("edit", [c.args[0] for c in gh.call_args_list])
+        return [c.args for c in gh.call_args_list]
+
+    def test_release_and_prerelease(self):
+        for mode, flag in [("prerelease", "--prerelease"), ("release", "--latest")]:
+            calls = self.attempt(mode, [subprocess.CalledProcessError(1, "gh"), "",
+                                        json.dumps(self.draft), ""], True)
+            self.assertEqual([c[0] for c in calls], ["view", "create", "view", "edit"])
+            self.assertIn("--draft", calls[1])
+            self.assertIn(self.commit, calls[1])
+            for artifact in self.files:
+                self.assertIn(str(artifact), calls[1])
+            self.assertEqual(calls[-1], ("edit", self.tag, "--draft=false", flag))
+
+    def test_build_and_existing_releases_never_publish(self):
+        self.assertEqual(self.attempt("build", []), [])
+        self.assertEqual(len(self.attempt("release", ['{"id":"existing"}'])), 1)
+
+    def test_failed_upload_and_partial_or_mismatched_draft(self):
+        missing = subprocess.CalledProcessError(1, "gh")
+        self.attempt("release", [missing, subprocess.CalledProcessError(2, "gh")])
+        for change in [{"isDraft": False}, {"targetCommitish": "another"},
+                       {"assets": self.draft["assets"][1:]}]:
+            self.attempt("release", [missing, "", json.dumps({**self.draft, **change})])
+
+    def test_wrong_archive_contents(self):
+        installer = self.folder / "FairEdit-Windows-x64.zip"
+        with ZipFile(installer, "a") as archive:
+            archive.writestr("extra.dll", b"unexpected")
+        digest = hashlib.sha256(installer.read_bytes()).hexdigest()
+        with patch.dict(os.environ, INSTALLER_SHA256=digest):
+            with self.assertRaisesRegex(ValueError, "FairEditSetup"):
+                release.downloads(self.folder)
+
+    def test_changed_download(self):
+        self.files[0].write_bytes(b"wrong artifact")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            release.downloads(self.folder)
+
+
+if __name__ == "__main__":
+    unittest.main()

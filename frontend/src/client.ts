@@ -1,0 +1,152 @@
+import { Channel, invoke } from '@tauri-apps/api/core'
+
+export type Workspace = {
+  root: string
+  name: string
+  session: number
+  only: string
+  remote?: string
+  resumed?: boolean
+  retention?: number
+  serverVersion?: string
+  clientVersion?: string
+  clientNotice?: 'check' | 'upgrade' | null
+}
+export type Endpoint = { host: string; path: string; focus?: string; file?: boolean }
+export type Recent = { host: string | null; root: string; file: string | null; single: boolean }
+export type Selection = { path: string; picker?: number; file: boolean }
+export type RemotePage = Page & { dir: string; file?: string }
+
+export function recentEntries() {
+  return invoke<Recent[]>('recent_entries')
+}
+export function forgetRecent(item?: Recent) {
+  return invoke<void>('forget_recent', { item })
+}
+export function remotePicker<T = void>(
+  picker: number,
+  action: 'start' | 'list' | 'close',
+  args: object = {},
+) {
+  return invoke<T>('remote_picker', { picker, action, args })
+}
+export function connectionInfo() {
+  return invoke<Endpoint | null>('connection_info')
+}
+export function switchWindow(endpoint?: Endpoint, install = false) {
+  return invoke<void>('switch_window', {
+    host: endpoint?.host,
+    path: endpoint?.path,
+    focus: endpoint?.focus,
+    file: endpoint?.file,
+    install,
+  })
+}
+export interface FileInfo {
+  mode: 'viewer' | 'hex' | 'editor'
+  encoding: string
+  reason: string
+  bom: number
+  text?: string
+  size: string
+  version: string
+  readonly: boolean
+  readOnlyReason?: string
+  image?: string
+  ending?: string
+}
+export interface Location {
+  hex?: boolean
+  length?: number
+  columns?: number
+  matched?: string
+  line?: number
+  column?: number
+  offset?: number
+}
+export interface GitInfo {
+  available: boolean
+  head?: string
+  historyKey?: string
+  revision?: string
+  detached?: boolean
+  partial?: boolean
+  files?: Record<string, string>
+  symlinks?: string[]
+}
+export interface Entry {
+  name: string
+  dir?: boolean
+  blocked?: boolean
+  symlink?: boolean
+}
+export interface Page {
+  entries: Entry[]
+  cursor: string
+  skipped: number
+}
+export interface Hit extends Location {
+  path: string
+  text?: string
+}
+export const nameOf = (path: string) => path.split('/').pop() || path
+export const parentOf = (path: string) => (path.indexOf('/') < 0 ? '.' : path.slice(0, path.lastIndexOf('/')))
+export const join = (dir: string, name: string) => (dir === '.' ? name : dir + '/' + name)
+export function sizeLabel(size: number) {
+  if (size < 1024) return size + ' B'
+  const power = Math.min(5, Math.floor(Math.log(size) / Math.log(1024)))
+  return (size / 1024 ** power).toFixed(1) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'][power]
+}
+let active = 0
+let offline = false
+export function disconnected() {
+  return offline
+}
+type Message = { event: string; data: unknown }
+const messages = new EventTarget()
+export function listen<T>(event: string, fn: (data: T) => void) {
+  const cb = (e: Event) => fn((e as CustomEvent).detail)
+  messages.addEventListener(event, cb)
+  return () => messages.removeEventListener(event, cb)
+}
+export async function selectWorkspace(
+  mode: 'file' | 'folder' | 'startup' | 'reconnect' | 'fresh' | 'recent' | 'choose',
+  options: { recent?: Recent; choice?: Selection } = {},
+) {
+  const events = new Channel<Message>()
+  let generation: number | undefined
+  let lost = false
+  events.onmessage = ({ event, data }) => {
+    if (event === 'disconnected') lost = true
+    if (generation !== active || offline) return
+    if (lost) offline = true
+    messages.dispatchEvent(new CustomEvent(event, { detail: data }))
+  }
+  const ws = await invoke<Workspace | { open: string } | null>('open_workspace', { mode, events, ...options })
+  if (ws && 'session' in ws) {
+    if (lost) throw new Error('Connection closed during startup.')
+    offline = false
+    generation = ws.session
+    active = generation
+  }
+  return ws
+}
+export type Direction = 'upload' | 'download'
+export type Progress = { done: number; total: number }
+export function startTransfer(direction: Direction, path: string, update: (value: Progress) => void) {
+  const session = active
+  const progress = new Channel<Progress>()
+  progress.onmessage = (msg) => {
+    if (active === session) update(msg)
+  }
+  const result = invoke<boolean>('transfer', { session, direction, path, progress })
+  return { result, cancel: () => invoke<void>('cancel_transfer', { session }) }
+}
+
+export async function rpc<T = void>(op: string, args: object = {}) {
+  if (offline) throw new Error('SSH disconnected. Reconnect to continue.')
+  const session = active
+  const data = await invoke<T>('request', { session, op, args })
+  if (session !== active) throw new Error('Workspace changed')
+  return data
+}

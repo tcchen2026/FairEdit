@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>FairEdit</title>
+  </head>
+  <body style="background: #15171a">
+    <div id="root" class="app Graphite">
+      <header data-tauri-drag-region>
+        <div class="brand" data-mark></div>
+        <nav aria-label="Main menu">
+          <button data-menu="File">File</button>
+          <button data-menu="Edit">Edit</button>
+          <button data-menu="View">View</button>
+          <button data-menu="Go">Go</button>
+          <button data-menu="Terminal">Terminal</button>
+        </nav>
+        <div class="centerbar">
+          <button id="back" title="Back (Alt+Left)" data-icon="left" disabled></button>
+          <button id="forward" title="Forward (Alt+Right)" data-icon="right" disabled></button>
+          <button id="quick" class="command" data-icon="search">
+            <span id="workspace-name">FairEdit</span>
+          </button>
+        </div>
+        <div class="tools layout">
+          <button title="Color Theme" data-menu="Theme" data-icon="palette"></button>
+          <button id="toggle-side" title="Toggle Sidebar (Ctrl+B)" data-icon="side"></button>
+          <button
+            id="toggle-panel"
+            title="Toggle Bottom Terminal (Ctrl+J)"
+            aria-pressed="false"
+            data-icon="panel"
+            data-folder
+          ></button>
+        </div>
+        <div class="windowButtons">
+          <button id="minimize" title="Minimize" data-icon="minus"></button>
+          <button id="maximize" title="Maximize" data-icon="square"></button>
+          <button id="close" title="Close" data-icon="x"></button>
+        </div>
+      </header>
+      <div class="connection" id="connection" role="status" hidden>
+        <span data-icon="remote"></span><span id="link-message"></span>
+        <button id="retry-ssh">Reconnect</button>
+        <button id="cancel-retry">Stop Retrying</button>
+        <button id="back-local">Return to Local</button>
+      </div>
+      <div class="workbench">
+        <aside class="rail" aria-label="Activity bar">
+          <button data-panel="Explorer" title="Explorer (Ctrl+Shift+E)" data-icon="files"></button>
+          <button data-panel="Search" title="Search (Ctrl+Shift+F)" data-icon="search"></button>
+          <button data-panel="Source Control" title="Source Control (Ctrl+Shift+G)" data-icon="git"></button>
+          <button id="rail-term" title="Open a folder to use terminal tabs" data-icon="terminalTabs" disabled>
+            <span id="terminal-count" aria-hidden="true" hidden></span>
+          </button>
+          <div class="grow"></div>
+          <button data-open="folder" title="Open Folder (Ctrl+Shift+O)" data-icon="folderOpen"></button>
+          <button id="open-settings" title="Settings (Ctrl+,)" data-icon="settings"></button>
+        </aside>
+        <div class="side" id="side">
+          <section class="sidebarInner" id="explorer">
+            <div class="section-title">
+              Explorer
+              <div class="tools">
+                <button id="new-file" data-folder title="New File (Ctrl+N)" data-icon="new"></button>
+                <button id="new-folder" data-folder title="New Folder" data-icon="newFolder"></button>
+                <button id="refresh" title="Refresh Explorer" data-icon="refresh"></button>
+                <button id="collapse" data-folder title="Collapse Folders" data-icon="collapse"></button>
+              </div>
+            </div>
+            <button id="root-row" class="rootRow" aria-expanded="true">
+              <strong id="root-name">No folder opened</strong>
+              <span id="manual" hidden>Manual refresh</span>
+            </button>
+            <div class="open-box" id="empty-folder">
+              <p>Open a folder to browse its files.</p>
+              <button class="primary" data-open="folder">Open Folder</button>
+            </div>
+            <div class="tree" id="tree" role="tree" aria-label="Files" tabindex="0"></div>
+          </section>
+          <section class="sidebarInner" id="search-panel" hidden>
+            <div class="section-title">
+              Search
+              <div class="tools">
+                <button id="search-stop" data-icon="square" title="Stop Search" hidden></button>
+                <button id="search-refresh" data-icon="refresh" title="Refresh Search (F5)"></button>
+              </div>
+            </div>
+            <div class="searchOptions">
+              <div class="searchInput">
+                <input id="query" placeholder="Search in files" spellcheck="false" aria-label="Search" />
+                <button id="sensitive" title="Match Case (A–Z)" aria-pressed="false">Aa</button>
+                <button id="regex" title="Use Regular Expression" aria-pressed="false">.*</button>
+              </div>
+              <div class="switches">
+                <button id="contents" class="on">Contents</button>
+                <button id="filenames">File names</button>
+                <button id="search-hex" title="Find hex byte pairs in searchable files">Hex</button>
+                <select
+                  id="search-encoding"
+                  aria-label="Regular expression encoding"
+                  title="Regular expression encoding"
+                  hidden
+                >
+                  <option value="UTF-8" selected>UTF-8</option>
+                  <option value="auto" title="Detect encoding from each file">Auto</option>
+                </select>
+              </div>
+              <p class="summary" id="search-summary"></p>
+            </div>
+            <div class="list" id="results"></div>
+          </section>
+          <section class="sidebarInner" id="git-panel" hidden>
+            <div class="section-title">
+              Source Control<button id="refresh-git" title="Refresh Git Status" data-icon="refresh"></button>
+            </div>
+            <div class="rootRow" id="branch-row">
+              <span data-icon="git"></span><strong id="branch"></strong>
+            </div>
+            <p id="git-summary" class="summary"></p>
+            <div class="list" id="changes"></div>
+            <button
+              id="toggle-history"
+              class="rootRow"
+              aria-expanded="false"
+              aria-controls="history-body"
+              data-icon="collapsed"
+              hidden
+            >
+              History <span id="history-upstream"></span>
+            </button>
+            <div id="history-body" hidden>
+              <button id="uncommitted" title="Compare HEAD with saved files">
+                Uncommitted Changes<span id="uncommitted-count"></span>
+              </button>
+              <div class="list" id="history-list" aria-label="Commit history"></div>
+              <button id="history-more"></button>
+            </div>
+          </section>
+          <div class="splitter" id="split-side"></div>
+        </div>
+        <main>
+          <div class="tabs">
+            <div id="tabs" class="tabscroll" role="tablist"></div>
+            <div class="tools">
+              <button
+                id="new-terminal"
+                data-icon="newTerminal"
+                title="New Terminal Tab (Ctrl+Shift+T)"
+                hidden
+              ></button>
+              <button id="toggle-preview" data-icon="preview" title="Toggle Preview (Ctrl+Shift+V)" hidden>
+                <span id="preview-action">Preview</span>
+              </button>
+              <button id="save" title="Save (Ctrl+S)" data-icon="save" hidden></button>
+              <button id="find" title="Find (Ctrl+F)" data-icon="search" hidden></button>
+              <button data-open="file" title="Open File (Ctrl+O)" data-icon="file"></button>
+            </div>
+          </div>
+          <div id="crumbs" class="crumbs" hidden></div>
+          <div class="surface">
+            <div id="terminal-tabs" hidden></div>
+            <section id="review" aria-label="Diff" tabindex="-1" hidden></section>
+            <div id="editor" class="editor" hidden></div>
+            <div id="reader" class="reader" hidden></div>
+            <div id="preview" class="preview" hidden></div>
+            <div id="welcome" class="welcome">
+              <div class="welcome-inner">
+                <div class="start-actions">
+                  <div class="wordmark"><span data-mark="60"></span>FairEdit</div>
+                  <div id="welcome-label" class="tagline">Start editing</div>
+                  <div class="workpath" id="workspace-path"></div>
+                  <div class="quick">
+                    <button data-open="file" data-icon="file">Open File…<kbd>Ctrl+O</kbd></button>
+                    <button data-open="folder" data-icon="folderOpen">
+                      Open Folder…<kbd>Ctrl+Shift+O</kbd>
+                    </button>
+                    <button id="quick-ssh" data-icon="remote">Connect to SSH Host…</button>
+                    <button data-folder id="quick-search" data-icon="search">
+                      Search in Folder<kbd>Ctrl+Shift+F</kbd>
+                    </button>
+                    <button data-folder id="quick-terminal" data-icon="terminal">
+                      Open Terminal<kbd>Ctrl+J</kbd>
+                    </button>
+                  </div>
+                </div>
+                <section id="recent-start" aria-label="Recent workspaces" hidden></section>
+              </div>
+            </div>
+          </div>
+          <section id="terminal-panel" class="dock" hidden>
+            <div class="horizontal" id="split-panel"></div>
+            <div class="panel-head">
+              <strong>Terminal</strong>
+              <div class="grow"></div>
+              <span data-icon="terminal"></span><span id="shell">Local</span>
+              <button id="end-term" data-icon="trash" title="End Terminal"></button>
+              <button id="hide-term" data-icon="x" title="Hide Terminal"></button>
+            </div>
+            <div id="pty" class="terminal-host"></div>
+          </section>
+        </main>
+      </div>
+      <footer>
+        <button
+          class="endpoint"
+          id="endpoint"
+          data-menu="Remote"
+          title="Connect to SSH Host…"
+          data-icon="remote"
+        >
+          <span id="endpoint-name">Local</span>
+        </button>
+        <button id="git-label" data-icon="git" hidden><span id="git-caption"></span></button>
+        <span class="busy" id="busy"></span>
+        <div class="grow"></div>
+        <span id="read-only" data-icon="lock" hidden>Read-only</span>
+        <span id="size"></span><span id="position"></span><span id="spaces"></span>
+        <button data-menu="Encoding" id="encoding" hidden></button>
+        <span id="ending"></span><span id="syntax" data-icon="code" hidden><span id="language"></span></span>
+      </footer>
+      <div class="popup" id="popup" role="menu" hidden></div>
+      <div class="transfer-progress" id="transfer-progress" hidden>
+        <div>
+          <strong id="transfer-name"></strong>
+          <progress id="transfer-bar" max="1" aria-label="File transfer"></progress>
+          <span id="transfer-amount" role="status"></span>
+        </div>
+        <button id="cancel-transfer" title="Cancel Transfer" data-icon="x"></button>
+      </div>
+      <div class="toast" id="toast" role="status" hidden>
+        <span data-icon="info"></span><span id="message"></span
+        ><button title="Dismiss" id="dismiss" data-icon="x"></button>
+      </div>
+      <div class="toast version-note" id="version-note" role="status" hidden>
+        <span data-icon="info"></span>
+        <div>
+          <strong id="version-message"></strong>
+          <span id="version-detail"></span>
+        </div>
+        <button id="dismiss-version" title="Dismiss" data-icon="x"></button>
+      </div>
+      <dialog id="command-palette" aria-label="Command Palette">
+        <div class="command-search">
+          <span aria-hidden="true">&gt;</span>
+          <input
+            id="command-query"
+            type="text"
+            role="combobox"
+            aria-label="Search commands"
+            aria-controls="command-list"
+            aria-autocomplete="list"
+            aria-expanded="true"
+            placeholder="Type a command"
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+            maxlength="120"
+            autofocus
+          />
+        </div>
+        <div id="command-list" role="listbox" aria-label="Available commands"></div>
+        <div id="command-empty" role="status" hidden>No matching commands</div>
+      </dialog>
+      <dialog class="modal settings-dialog" id="settings-dialog" aria-labelledby="settings-heading">
+        <div class="dialog-heading">
+          <h3 id="settings-heading">Settings</h3>
+          <button id="settings-close" title="Close Settings" data-icon="x"></button>
+        </div>
+        <div id="settings-scopes" role="group" aria-label="Settings scope"></div>
+        <div class="settings-location">
+          <code id="settings-path"></code>
+          <button
+            id="settings-reload"
+            title="Reload from disk and discard changes"
+            data-icon="refresh"
+          ></button>
+        </div>
+        <div id="settings-fields"></div>
+        <div id="settings-error" role="alert" hidden></div>
+        <div class="settings-actions">
+          <button id="settings-reset" title="Remove all overrides in this scope">Reset overrides</button>
+          <div class="grow"></div>
+          <button id="settings-cancel">Cancel</button>
+          <button id="settings-save" class="primary">Save</button>
+        </div>
+      </dialog>
+      <dialog class="modal remote-picker" id="remote-picker" aria-labelledby="picker-title">
+        <div class="dialog-heading">
+          <h3 id="picker-title">Open Remote Folder or File</h3>
+          <span class="host-badge"><span data-icon="remote"></span><span id="picker-host"></span></span>
+          <button id="picker-close" title="Close" data-icon="x"></button>
+        </div>
+        <div class="picker-bar">
+          <button id="picker-up" title="Parent Folder (Alt+Up)" data-icon="up"></button>
+          <input
+            id="picker-path"
+            aria-label="Remote path"
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="4096"
+          />
+          <button id="picker-go" title="Go to Path (Enter)" data-icon="right"></button>
+          <button id="picker-refresh" title="Refresh" data-icon="refresh"></button>
+        </div>
+        <div class="picker-body">
+          <aside id="picker-places"></aside>
+          <div class="picker-main">
+            <div class="picker-header">
+              <span>Name</span><label><input type="checkbox" id="picker-hidden" />Show hidden</label>
+            </div>
+            <div class="picker-content">
+              <div id="picker-list" tabindex="0" role="listbox" aria-label="Remote entries"></div>
+              <div id="picker-empty" aria-live="polite" hidden></div>
+            </div>
+            <div class="picker-foot">
+              <span id="picker-status" role="status"></span>
+              <div id="picker-pages" hidden>
+                <button id="picker-first" data-icon="first" title="First page"></button>
+                <button id="picker-prev" data-icon="left" title="Previous page"></button>
+                <span id="picker-page"></span>
+                <button id="picker-next" data-icon="right" title="Next page"></button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="picker-actions">
+          <span id="picker-hint">Enter a path or double-click a folder</span>
+          <button id="picker-cancel">Cancel</button>
+          <button id="picker-accept" class="primary">Open Folder</button>
+        </div>
+      </dialog>
+      <dialog class="modal history-dialog" id="recent-dialog" aria-labelledby="recent-heading">
+        <div class="dialog-heading">
+          <h3 id="recent-heading">Open Recent</h3>
+          <button id="clear-recent">Clear History</button>
+          <button id="close-recent" data-icon="x" title="Close"></button>
+        </div>
+        <input
+          id="recent-filter"
+          placeholder="Filter by name, path or host"
+          aria-label="Filter recent items"
+          spellcheck="false"
+          autocomplete="off"
+        />
+        <div id="recent-items"></div>
+      </dialog>
+      <dialog class="modal ssh-dialog" id="ssh-dialog" aria-labelledby="ssh-heading">
+        <form method="dialog" id="ssh-form">
+          <h3 id="ssh-heading"><span data-icon="remote"></span>Connect to SSH Host</h3>
+          <label for="ssh-host">SSH host</label>
+          <input
+            id="ssh-host"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="SSH alias or user@host"
+            maxlength="255"
+            required
+            autofocus
+          />
+          <label for="ssh-path">Remote folder or file (optional)</label>
+          <input
+            id="ssh-path"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="Browse from ~ after connecting"
+            maxlength="4096"
+          />
+          <label class="install"
+            ><input id="ssh-install" type="checkbox" checked />Install ~/.fairedit/faird if missing</label
+          >
+          <section id="ssh-recent" hidden></section>
+          <p>
+            Uses trusted OpenSSH keys. Older managed servers update automatically. Connecting replaces this
+            window.
+          </p>
+          <div>
+            <button type="button" id="ssh-cancel">Cancel</button>
+            <button value="connect" id="ssh-connect" class="primary">Connect</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog class="modal" id="dialog">
+        <form method="dialog">
+          <h3 id="prompt-title"></h3>
+          <p id="prompt-body"></p>
+          <input id="filename" autocomplete="off" spellcheck="false" aria-label="File name" hidden />
+          <div>
+            <button value="cancel" type="button" id="prompt-cancel">Cancel</button>
+            <button value="confirm" id="prompt-confirm" class="primary">Continue</button>
+          </div>
+        </form>
+      </dialog>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

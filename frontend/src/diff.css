@@ -1,0 +1,369 @@
+#uncommitted {
+  height: 38px;
+  flex: none;
+  padding: 0 13px 0 15px;
+  justify-content: space-between;
+  border-radius: 0;
+  color: var(--em);
+  font-size: 12px;
+  font-weight: 550;
+  overflow: hidden;
+}
+#uncommitted[aria-current='true'],
+.commit-row[aria-current='true'] {
+  background: var(--active);
+}
+#uncommitted-count {
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 450;
+}
+.commit-row[aria-current='true'] .commit-subject {
+  color: var(--em);
+}
+.diff-tab > svg {
+  color: var(--accent);
+}
+.crumbs .warning + .warning {
+  margin-left: 0;
+}
+#review {
+  --toolbar: 46px;
+  --padding: clamp(10px, 2vw, 30px);
+  position: absolute;
+  inset: 0;
+  background: var(--bg);
+  overflow: auto;
+  outline: none;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+  overflow-anchor: none;
+}
+.review-heading {
+  margin: 20px var(--padding) 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.review-heading h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--em);
+  line-height: 1.4;
+}
+.review-meta,
+.review-tools,
+.review-filters,
+.review-pages,
+.review-switch,
+.review-totals,
+.patch-counts,
+.patch-pages,
+.diff-card-head,
+.diff-card-stats,
+.patch-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.review-meta {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--dim);
+  gap: 6px 16px;
+  flex-wrap: wrap;
+}
+.review-meta > span {
+  max-width: 100%;
+}
+#review .review-action {
+  font-size: 12px;
+  min-height: 24px;
+  border-radius: 4px;
+  color: var(--dim);
+  padding: 3px 7px;
+}
+#review .review-action:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--em);
+}
+#review .review-action[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--em);
+}
+#review #commit-hash,
+#review .patch-note button,
+#review .review-empty button {
+  color: var(--accent);
+}
+#review #commit-hash {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  font-size: 12px;
+}
+#commit-message {
+  white-space: pre-wrap;
+  line-height: 1.55;
+  margin-top: 12px;
+  max-height: 20vh;
+  overflow: auto;
+}
+.review-filters {
+  margin: 12px 0 2px;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.review-tools {
+  padding: 0 var(--padding);
+  position: sticky;
+  top: 0;
+  height: var(--toolbar);
+  font-size: 12px;
+  color: var(--dim);
+  z-index: 4;
+  background: var(--bg);
+  gap: 6px;
+  overflow-x: auto;
+}
+.review-switch {
+  flex-shrink: 0;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+#review select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  height: 27px;
+  padding: 0 5px;
+}
+.review-jump {
+  width: 162px;
+  min-width: 110px;
+  text-overflow: ellipsis;
+}
+.review-totals {
+  margin-left: 5px;
+}
+.review-partial {
+  color: var(--yellow);
+}
+.review-content {
+  padding: 2px var(--padding) 36px;
+}
+.review-pages,
+.patch-pages {
+  justify-content: center;
+  font:
+    12px Inter,
+    sans-serif;
+  color: var(--dim);
+}
+.patch-pages {
+  padding: 4px 5px;
+  background: var(--surface);
+}
+.review-empty {
+  padding: 48px 14px;
+  text-align: center;
+  color: var(--dim);
+  line-height: 1.6;
+}
+.diff-card {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  margin-bottom: 15px;
+  scroll-margin-top: var(--toolbar);
+}
+.diff-card-head {
+  position: sticky;
+  top: var(--toolbar);
+  z-index: 2;
+  padding: 5px 13px 5px 6px;
+  height: 39px;
+  gap: 4px;
+  background: var(--surface);
+  border-radius: 6px 6px 0 0;
+}
+.diff-card-body {
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 6px 6px;
+  overflow: hidden;
+}
+.diff-toggle {
+  min-width: 0;
+  gap: 7px;
+  padding-left: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.diff-toggle[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+.diff-path {
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diff-card-stats {
+  margin-left: auto;
+  gap: 12px;
+  min-width: 0;
+}
+.diff-file-meta {
+  color: var(--dim);
+  white-space: nowrap;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.patch-counts,
+.diff-kind {
+  flex: none;
+  font:
+    12px 'JetBrains Mono',
+    monospace;
+}
+.diff-kind {
+  min-width: 16px;
+  text-align: right;
+  margin-left: 5px;
+}
+.patch-counts .plus {
+  color: var(--green);
+}
+.patch-counts .minus {
+  color: var(--red);
+}
+.patch-note {
+  min-height: 49px;
+  padding: 9px 16px;
+  font-size: 12px;
+  color: var(--dim);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.patch-note button {
+  border: 1px solid var(--border);
+}
+.patch-code {
+  display: grid;
+  grid-template-columns: minmax(100%, max-content);
+  font:
+    12.5px/21px 'JetBrains Mono',
+    monospace;
+  overflow-x: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.patch-code.split {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.patch-range {
+  grid-column: 1 / -1;
+  padding: 4px 10px 4px 24px;
+  font-size: 11.5px;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  color: color-mix(in srgb, var(--accent) 65%, var(--fg));
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+.patch-line {
+  display: grid;
+  grid-template-columns: 6ch 6ch 3ch 1fr;
+  min-height: 21px;
+  color: var(--fg);
+  white-space: pre;
+  --line-color: transparent;
+}
+.split .patch-line {
+  grid-template-columns: 6ch 3ch minmax(0, 1fr);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.split .patch-line + .patch-line {
+  box-shadow: -1px 0 var(--border);
+}
+.patch-line code {
+  font: inherit;
+  padding-right: 10px;
+  tab-size: 4;
+  unicode-bidi: isolate;
+}
+.patch-line.insert {
+  --line-color: var(--green);
+}
+.patch-line.remove {
+  --line-color: var(--red);
+}
+.patch-line.insert,
+.patch-line.remove {
+  background: color-mix(in srgb, var(--line-color) 14%, transparent);
+}
+.patch-line.missing {
+  background: var(--surface);
+}
+.patch-line mark {
+  background: color-mix(in srgb, var(--line-color) 24%, transparent);
+  color: var(--em);
+}
+.patch-number,
+.patch-sign {
+  font-size: 11px;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  color: var(--dim);
+  text-align: right;
+  padding-right: 6px;
+  background: color-mix(in srgb, var(--line-color) 10%, transparent);
+}
+.patch-sign {
+  text-align: center;
+  padding: 0;
+  color: var(--line-color);
+  background: transparent;
+}
+.no-newline {
+  font:
+    italic 11px Inter,
+    sans-serif;
+  color: var(--dim);
+  margin-left: 14px;
+}
+#review.disk-review {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.disk-review .review-tools {
+  flex: none;
+}
+.disk-review .review-content {
+  padding: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+@container (max-width: 670px) {
+  .diff-file-meta,
+  .count-scope {
+    display: none;
+  }
+  .review-heading h2 {
+    font-size: 16px;
+  }
+  .diff-card-head {
+    padding-right: 7px;
+  }
+  .patch-code {
+    font-size: 11px;
+  }
+}
