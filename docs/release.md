@@ -14,13 +14,13 @@ The tag uses the UTC commit date and the first six hex digits of the commit ID. 
 
 1. **Linux and Windows** share one `ubuntu-24.04` runner. It builds the eight Linux servers first, then the frontend, both Mac backends and the shared license notices. The `desktop-inputs` artifact holds these files for seven days. The runner builds both Linux AppImages and both Windows installers in sequence. MinGW targets Windows x64 and LLVM-MinGW targets Windows ARM64.
 2. **macOS** runs on `macos-26-intel` after the Linux job. It verifies the archive digest before extracting the shared inputs. The runner builds the two Rust targets, merges the Intel and Apple Silicon executables with `lipo`, and packages `FairEdit-macOS.dmg`. It needs neither Node nor Go.
-3. **Publish** runs only for `prerelease` or `release`. It is the only job granted repository write permission. It checks the source commit, five SHA-256 digests and both ZIP layouts, then uploads the files into a new draft. It publishes only after the draft's commit, file names and sizes match. A pre-existing tag or release stops the job. Inspect an incomplete draft before retrying.
+3. **Publish** runs only for `prerelease` or `release`. It is the only job granted repository write permission. It checks the source commit, five SHA-256 digests and both ZIP layouts, then uploads the files into a new draft. It publishes only after the draft's commit, file names, sizes and GitHub-reported SHA-256 digests match the build. A pre-existing tag or release stops the job. Inspect an incomplete draft before retrying.
 
 Each desktop verifies the common payload manifest, archive, entry offsets, ELF headers and member digests. Linux extracts the matching native `faird` from that payload. The other desktops ship a native backend alongside the Linux archive.
 
 The workflow caches Cargo downloads and compiled dependencies by runner OS, CPU, Rust version, Cargo manifests and lockfile. When dependencies change, Cargo can reuse compatible crates from the same platform and Rust version. The Mac job saves the cache after both targets build, before signing, so a packaging or notarization failure leaves the compiled dependencies available for a retry.
 
-The workflow also caches Go modules and builds, the pnpm store and Mac packaging wheels. The LLVM-MinGW cache key includes its version and pinned digest. The AppImage runtime cache has a separate key. Only the ARM64 sysroot refreshes monthly. Shared inputs come from the same run. Signing credentials and finished packages stay outside the cache.
+The workflow also caches Go modules and builds, the pnpm store and Mac packaging wheels. The LLVM-MinGW cache key includes its version and pinned digest. The AppImage runtime cache has a separate key. The two Ubuntu sysroots refresh monthly or when the Linux build script changes. Shared inputs come from the same run. Signing credentials and finished packages stay outside the cache.
 
 ## macOS credentials
 
@@ -42,7 +42,9 @@ The DMG places the app beside a link to Applications. The release job installs p
 
 ## Linux AppImage
 
-Run `./scripts/package.sh` after a native Linux release build. The packager reads the ELF headers of both executables, checks that their architectures and versions match, and selects the corresponding runtime. The x86-64 runner also [cross-compiles the ARM64 desktop](../scripts/linux-arm64.sh) with Clang and LLD against an isolated Ubuntu 24.04 sysroot. It extracts the finished ARM64 AppImage with QEMU and checks the packaged desktop's version.
+The [Linux release build](../scripts/linux.sh) targets Ubuntu 22.04 on both x86-64 and ARM64. Clang and LLD use separate sysroots populated from Ubuntu's signed package indexes. The build checks the desktop's ELF version requirements against glibc 2.35 and verifies that `faird` is static. The runner executes the x86-64 AppImage directly and uses QEMU to extract the ARM64 image and check the packaged desktop's version.
+
+For a native development build, run `./scripts/package.sh` after `./build.sh --release`. The packager reads the ELF headers, checks both executables against the payload version and selects the corresponding runtime. A native build can require a newer glibc than the release packages.
 
 Each AppImage starts with a prebuilt [type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) followed by a SquashFS image. The [packager](../scripts/appimage.py) pins a SHA-256 digest per architecture. It checks both cached and downloaded bytes, then verifies the embedded runtime again before making the AppImage executable. When updating the pins, compare the release digests and verify both detached signatures against the [upstream signing key](https://github.com/AppImage/type2-runtime/blob/20251108/signing-pubkey.asc). The current signing fingerprint is `570C77ACEA40C0F1B758902CBF96CCA56490F695`.
 
@@ -85,10 +87,11 @@ python3 -B scripts/payload.py build
 FAIREDIT_PREBUILT=1 ./build.sh --release
 ./scripts/package.sh
 
-# Linux ARM64 from x86-64 Ubuntu with clang, lld, llvm, pkg-config,
-# qemu-user, squashfs-tools and ubuntu-keyring.
+# Both release AppImages on x86-64 Ubuntu with clang, lld, llvm, pkg-config,
+# qemu-user, squashfs-tools, desktop-file-utils, ubuntu-keyring and libwebkit2gtk-4.1-0.
 rustup target add aarch64-unknown-linux-gnu
-FAIREDIT_PREBUILT=1 ./scripts/linux-arm64.sh
+FAIREDIT_PREBUILT=1 ./scripts/linux.sh x86_64
+FAIREDIT_PREBUILT=1 ./scripts/linux.sh arm64
 
 # Windows x64 from x86-64 Linux with gcc-mingw-w64-x86-64.
 rustup target add x86_64-pc-windows-gnu

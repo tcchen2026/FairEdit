@@ -8,7 +8,7 @@
 
 | Desktop | Installation |
 | --- | --- |
-| Linux x86-64 or ARM64 | Make `FairEdit-Linux-x86_64.AppImage` or `FairEdit-Linux-arm64.AppImage` executable. The desktop uses the system GTK 3 and WebKitGTK 4.1. |
+| Linux x86-64 or ARM64 | Make `FairEdit-Linux-x86_64.AppImage` or `FairEdit-Linux-arm64.AppImage` executable. The desktop targets glibc 2.35 or later and uses the system GTK 3 and WebKitGTK 4.1. |
 | Windows x64 or ARM64 | Extract `FairEdit-Windows-x64.zip` or `FairEdit-Windows-arm64.zip` and run `FairEditSetup.exe`. It installs in `%LOCALAPPDATA%\FairEdit` for the current user. The desktop requires the Microsoft Edge WebView2 Runtime. |
 | macOS 13 or later | Open `FairEdit-macOS.dmg` and drag FairEdit to Applications. The app runs on Apple Silicon and Intel. |
 

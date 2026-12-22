@@ -52,7 +52,7 @@ jobs:
             src-tauri/target/**/release/build
             src-tauri/target/**/release/deps
             !src-tauri/target/**/release/*/fairedit-*
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/**/Cargo.toml') }}
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-${{ hashFiles('src-tauri/Cargo.lock', 'src-tauri/**/Cargo.toml') }}${{ runner.os == 'Linux' && '-jammy' || '' }}
           restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ steps.desktop.outputs.rust-version }}-
       - name: Cache LLVM-MinGW
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -67,11 +67,11 @@ jobs:
       - name: Select the monthly Ubuntu SDK
         id: sdk
         run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
-      - name: Cache ARM64 GTK and WebKitGTK libraries
+      - name: Cache Ubuntu 22.04 libraries for both Linux architectures
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: tmp/linux-arm64/sysroot
-          key: noble-arm64-${{ steps.sdk.outputs.month }}-${{ hashFiles('scripts/linux-arm64.sh') }}
+          path: tmp/linux-jammy/*/sysroot
+          key: jammy-${{ steps.sdk.outputs.month }}-${{ hashFiles('scripts/linux.sh') }}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: faird/go.mod
@@ -111,8 +111,7 @@ jobs:
       - name: Package the Linux x86-64 AppImage
         id: appimage
         run: |
-          ./build.sh --release
-          ./scripts/package.sh
+          ./scripts/linux.sh x86_64
           echo "sha256=$(sha256sum out/release/FairEdit-Linux-x86_64.AppImage | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -123,7 +122,7 @@ jobs:
       - name: Cross-build the Linux ARM64 AppImage
         id: arm64
         run: |
-          ./scripts/linux-arm64.sh
+          ./scripts/linux.sh arm64
           echo "sha256=$(sha256sum out/release/FairEdit-Linux-arm64.AppImage | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -192,6 +191,9 @@ jobs:
           python3 -B tests/macos.py
           ./scripts/macos.sh --prepare
           ./build.sh --release
+          version=$(scripts/current-tree-version.sh)
+          test "$(./out/fairedit --version)" = "FairEdit $version"
+          test "$(./out/faird --version)" = "faird $version"
       - name: Save Cargo dependencies before signing
         if: steps.cargo.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6

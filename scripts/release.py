@@ -50,17 +50,23 @@ def publish(files, tag, commit, mode):
     pre = mode == "prerelease"
     notes = (
         "Each download includes the eight Linux SSH servers.\n\n"
-        "- Linux (x86-64 or ARM64) requires GTK 3 and WebKitGTK 4.1. Make the AppImage executable before opening it.\n"
+        "- Linux (x86-64 or ARM64) requires glibc 2.35 or later, GTK 3 and WebKitGTK 4.1. Make the AppImage executable before opening it.\n"
         "- On Windows (x64 or ARM64), extract the ZIP and run FairEditSetup.exe. The editor uses WebView2.\n"
         "- On macOS 13 or later, open the DMG and drag FairEdit into Applications."
     )
     gh("create", tag, *map(str, files), "--draft", "--target", commit, "--title", "FairEdit " + tag,
        "--prerelease=" + str(pre).lower(), "--notes", notes)
     draft = json.loads(gh("view", tag, "--json", "isDraft,targetCommitish,assets"))
-    expected = {file.name: file.stat().st_size for file in files}
-    uploaded = {asset["name"]: asset["size"] for asset in draft["assets"]}
-    if not draft["isDraft"] or draft["targetCommitish"] != commit or uploaded != expected:
+    if not draft["isDraft"] or draft["targetCommitish"] != commit:
+        raise ValueError("Expected a draft for the current commit.")
+    uploaded = {asset["name"]: asset for asset in draft["assets"]}
+    if uploaded.keys() != ASSETS.keys() or len(draft["assets"]) != len(ASSETS):
         raise ValueError("The draft is incomplete or changed. Inspect it before publishing.")
+    for file in files:
+        asset = uploaded[file.name]
+        expected = "sha256:" + os.environ[ASSETS[file.name]]
+        if asset["size"] != file.stat().st_size or asset.get("digest") != expected:
+            raise ValueError(f"Uploaded asset does not match the build: {file.name}")
     print(gh("edit", tag, "--draft=false", "--prerelease" if pre else "--latest"))
 
 

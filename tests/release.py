@@ -61,7 +61,8 @@ class ReleaseTest(unittest.TestCase):
         self.draft = {
             "isDraft": True,
             "targetCommitish": self.commit,
-            "assets": [dict(name=f.name, size=f.stat().st_size) for f in self.files],
+            "assets": [dict(name=f.name, size=f.stat().st_size,
+                            digest="sha256:" + self.env[release.ASSETS[f.name]]) for f in self.files],
         }
 
     def attempt(self, mode, responses, success=False):
@@ -92,8 +93,10 @@ class ReleaseTest(unittest.TestCase):
     def test_failed_upload_and_partial_or_mismatched_draft(self):
         missing = subprocess.CalledProcessError(1, "gh")
         self.attempt("release", [missing, subprocess.CalledProcessError(2, "gh")])
+        assets = self.draft["assets"]
         for change in [{"isDraft": False}, {"targetCommitish": "another"},
-                       {"assets": self.draft["assets"][1:]}]:
+                       {"assets": assets[1:]}, {"assets": assets + assets[:1]},
+                       {"assets": [dict(assets[0], digest="sha256:" + "0" * 64), *assets[1:]]}]:
             self.attempt("release", [missing, "", json.dumps({**self.draft, **change})])
 
     def test_both_arm64_downloads_are_required(self):

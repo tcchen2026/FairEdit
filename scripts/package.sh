@@ -10,8 +10,9 @@ if [[ ${CARGO_BUILD_TARGET:-} == aarch64-unknown-linux-gnu && $arch != aarch64 ]
     run=(qemu-aarch64 -L "${PKG_CONFIG_SYSROOT_DIR:?Missing ARM64 sysroot}")
 fi
 label=$("${run[@]}" ./out/fairedit --version)
-if [[ $label != "FairEdit "* || $("${run[@]}" ./out/faird --version) != "faird ${label#FairEdit }" ]]; then
-    echo "Desktop and native backend versions differ. Rebuild the whole package." >&2
+version=$(python3 -c 'import json; print(json.load(open("out/payload/manifest.json"))["version"])')
+if [[ $label != "FairEdit $version" || $("${run[@]}" ./out/faird --version) != "faird $version" ]]; then
+    echo "The desktop, native backend and Linux payload must have the same version." >&2
     exit 1
 fi
 headers=$(LC_ALL=C readelf --program-headers --dynamic --version-info out/faird)

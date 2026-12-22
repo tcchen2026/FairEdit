@@ -15,6 +15,7 @@ esac
 windows_arch=
 linux_arch=
 case "${CARGO_BUILD_TARGET:-}" in
+    x86_64-unknown-linux-gnu) linux_arch=amd64 ;;
     aarch64-unknown-linux-gnu) linux_arch=arm64 ;;
     x86_64-pc-windows-gnu) windows_arch=amd64 ;;
     aarch64-pc-windows-gnullvm) windows_arch=arm64 ;;

@@ -22,11 +22,12 @@ keychain="$work/signing.keychain-db"
 volume="$work/volume"
 mounted=false
 cleanup() {
+    rm -f "$work/cert.p12" "$work/notary.p8"
     if [[ -f $keychain ]]; then
         security delete-keychain "$keychain" || true
     fi
     if [[ $mounted == true ]]; then
-        hdiutil detach "$volume" || return
+        hdiutil detach "$volume" || hdiutil detach -force "$volume" || return
     fi
     rm -rf "$work"
 }
@@ -34,6 +35,7 @@ trap cleanup EXIT
 
 app="$work/FairEdit.app"
 dmg="$work/FairEdit-macOS.dmg"
+export -n MACOS_DEVELOPER_ID_P12 MACOS_DEVELOPER_ID_PASSWORD ASC_KEY_P8
 python3 -B packaging/macos/bundle.py out "$app"
 plutil -lint "$app/Contents/Info.plist"
 for program in fairedit faird; do
@@ -102,7 +104,8 @@ cmp out/payload/faird-linux.xz "$volume/FairEdit.app/Contents/Resources/faird-li
 hdiutil detach "$volume"
 mounted=false
 if [[ $identity != - ]]; then
-    codesign --force --timestamp --sign "$identity" "$dmg"
+    identifier=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")
+    codesign --force --timestamp --identifier "$identifier.dmg" --sign "$identity" "$dmg"
     codesign --verify --strict "$dmg"
     auth=(--key "$work/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
     if ! xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 45m --output-format json > "$work/notary.json" ||
