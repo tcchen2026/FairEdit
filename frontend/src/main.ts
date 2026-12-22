@@ -1,4 +1,4 @@
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { win } from './window'
 import { App } from './App'
 import { report } from './dom'
 import { bindIcons } from './icons'
@@ -14,12 +14,13 @@ window.addEventListener('unhandledrejection', (event) => {
   if (err?.name === 'Canceled' && err?.message === 'Canceled') return
   report(err)
 })
+let app: App | undefined
 try {
   bindIcons()
-  new App()
+  app = new App()
 } catch (error) {
   report(error)
 } finally {
   // Do not expose a blank window whose status button cannot receive input yet.
-  void getCurrentWindow().show()
+  void win.ready(() => (app ? app.quit() : win.destroy()))
 }

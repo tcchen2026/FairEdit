@@ -1,4 +1,4 @@
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { win } from './window'
 import { rpc, selectWorkspace, Recent, Workspace } from './client'
 import { Connection } from './Connection'
 import { CommandPalette, type CommandGroup } from './CommandPalette'
@@ -14,7 +14,6 @@ import { SearchView } from './Search'
 import { Tabs } from './Tabs'
 import { Settings } from './Settings'
 
-const win = getCurrentWindow()
 const encodings = [
   'UTF-8',
   'UTF-16LE',
@@ -116,10 +115,6 @@ export class App {
     })
     window.addEventListener('keydown', (e) => this.shortcuts(e), true)
     window.addEventListener('focus', () => this.tabs.checkDisk())
-    void win.onCloseRequested((e) => {
-      e.preventDefault()
-      void this.quit()
-    })
     void this.connection.init().then((remote) => {
       if (!remote) {
         void this.recent.refresh()
@@ -151,6 +146,13 @@ export class App {
     action('toggle-side', () => this.showPanel(this.panel, true))
     action('toggle-panel', () => this.toggleTerminal())
     action('git-label', () => this.showPanel('Source Control'))
+    const header = document.querySelector('header')!
+    header.onmousedown = (event) => {
+      if (event.button !== 0 || (event.target as Element).closest('button')) return
+      event.preventDefault()
+      if (event.detail === 2) void win.toggleMaximize()
+      else void win.drag()
+    }
     action('minimize', () => win.minimize())
     action('maximize', () => win.toggleMaximize())
     action('close', () => this.quit())
@@ -237,7 +239,7 @@ export class App {
       .trim()
     return (await promptUser('Close workspace?', body, 'Close workspace')) !== null
   }
-  private async quit() {
+  async quit() {
     if (await this.leave()) {
       await this.connection.end()
       await win.destroy()
@@ -372,6 +374,7 @@ export class App {
         return this.connection.menu(true)
       case 'File':
         return [
+          ['New Window', () => win.create(), 'Ctrl+Shift+N'],
           ['New File…', () => this.create(), 'Ctrl+N', this.folder && online && !this.files.busy],
           ['New Folder…', () => this.create(true), '', this.folder && online && !this.files.busy],
           ['Open File…', () => this.pick('file'), 'Ctrl+O'],
@@ -454,7 +457,12 @@ export class App {
     const ctrl = e.ctrlKey || e.metaKey
     const inTerm = e.target instanceof HTMLElement && !!e.target.closest('.terminal-host')
     let run: (() => void) | undefined
-    if (ctrl && e.shiftKey && !e.altKey && (key === 'p' || e.code === 'KeyP')) run = () => this.palette.show()
+    if (ctrl && e.shiftKey && !e.altKey && (key === 'n' || e.code === 'KeyN'))
+      run = () => {
+        if (!e.repeat) void win.create()
+      }
+    else if (ctrl && e.shiftKey && !e.altKey && (key === 'p' || e.code === 'KeyP'))
+      run = () => this.palette.show()
     else if (!inTerm && key === 'f1' && !ctrl && !e.altKey && !e.shiftKey) run = () => this.palette.show()
     else if (ctrl && key === ',') run = () => this.settings.show()
     else if (ctrl && e.shiftKey && (key === 't' || e.code === 'Backquote') && this.folder)

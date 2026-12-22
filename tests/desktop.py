@@ -65,7 +65,10 @@ def test(temp):
         xdo("windowfocus", window)
 
         def title_starts_with(prefix):
-            wait_for(lambda: xdo("getwindowname", window).startswith(prefix), prefix)
+            try:
+                wait_for(lambda: xdo("getwindowname", window).startswith(prefix), prefix)
+            except AssertionError as error:
+                raise AssertionError(f"{error}, got {xdo('getwindowname', window)!r}") from error
 
         def quick_open(name):
             key("ctrl+p")
@@ -118,6 +121,28 @@ def test(temp):
         key("Return")
         title_starts_with("created.txt")
         type_text("in memory")
+
+        def windows():
+            return set(xdo("search", "--all", "--onlyvisible", "--pid", str(app.pid),
+                           "--class", "^Fairedit$").splitlines())
+
+        def second_window():
+            return next(iter(windows() - {window}), None)
+
+        key("ctrl+shift+n")
+        blank = wait_for(second_window, "new window in the original process")
+        assert xdo("getwindowname", blank) == "FairEdit"
+        click(blank, 1329, 18)
+        wait_for(lambda: windows() == {window}, "close only the new window")
+        subprocess.run([str(BIN), "notes.txt"], cwd=project, timeout=12, check=True)
+        second = wait_for(second_window, "forwarded launch in the original process")
+        wait_for(lambda: xdo("getwindowname", second).startswith("notes.txt"), "relative launch path")
+        click(second, 1329, 18)
+        wait_for(lambda: windows() == {window}, "close the second workspace")
+        assert not (project / "created.txt").read_text()
+        xdo("windowfocus", window)
+        print("New Window and a relative command-line path opened in the original process")
+
         key("F5")
         key("ctrl+w")
         time.sleep(0.2)

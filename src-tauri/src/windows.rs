@@ -1,0 +1,183 @@
+//! Each webview has exactly one authority. Window labels are allocated by
+//! native code and never reused, even after a failed or cancelled open.
+use crate::Desktop;
+use std::{
+    collections::HashMap,
+    ops::Deref,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+};
+use tauri::{
+    ipc::{Channel, CommandArg, CommandItem, InvokeError},
+    AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+
+const LIMIT: usize = 32;
+
+#[derive(Default)]
+pub struct Windows {
+    next: AtomicU64,
+    live: Mutex<HashMap<String, Arc<Desktop>>>,
+}
+
+impl Windows {
+    fn insert(&self, desktop: Desktop) -> Result<String, String> {
+        let mut live = self.live.lock().unwrap();
+        if live.len() >= LIMIT {
+            return Err(format!(
+                "Close a window first. FairEdit supports up to {LIMIT} windows."
+            ));
+        }
+        let label = format!("workspace-{}", self.next.fetch_add(1, Ordering::Relaxed));
+        live.insert(label.clone(), Arc::new(desktop));
+        Ok(label)
+    }
+
+    pub fn get(&self, label: &str) -> Option<Arc<Desktop>> {
+        self.live.lock().unwrap().get(label).cloned()
+    }
+
+    fn remove(&self, label: &str) {
+        let closed = self.live.lock().unwrap().remove(label);
+        if let Some(desktop) = closed {
+            // Dropping an IPC channel can call back into Wry. Never do that
+            // while the main thread is removing the native window.
+            tauri::async_runtime::spawn_blocking(move || desktop.close());
+        }
+    }
+}
+
+// Tauri supplies the calling webview. No command accepts a destination label
+// or looks up the focused window to decide which workspace to use.
+pub(crate) struct Caller(Arc<Desktop>);
+
+impl Deref for Caller {
+    type Target = Desktop;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<'a> CommandArg<'a, tauri::Wry> for Caller {
+    fn from_command(command: CommandItem<'a, tauri::Wry>) -> Result<Self, InvokeError> {
+        let view = command.message.webview_ref();
+        view.state::<Windows>()
+            .get(view.label())
+            .map(Self)
+            .ok_or_else(|| "Window closed.".into())
+    }
+}
+
+pub fn open(app: &AppHandle, desktop: Desktop) -> Result<(), String> {
+    let windows = app.state::<Windows>();
+    let remote = desktop.remote.is_some();
+    #[cfg(windows)]
+    let profile = desktop.profile.as_ref().map(|dir| dir.path().to_owned());
+    let mut config = app.config().app.windows[0].clone();
+    config.label = windows.insert(desktop)?;
+    let result = WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
+        #[cfg(windows)]
+        let builder = match profile {
+            Some(dir) => builder.data_directory(dir),
+            None => builder,
+        };
+        builder
+            .incognito(remote)
+            .on_navigation(crate::app_page)
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .build()
+    });
+    if let Err(error) = result {
+        windows.remove(&config.label);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+pub fn on_event(window: &tauri::Window, event: &WindowEvent) {
+    let windows = window.state::<Windows>();
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            if let Some(desktop) = windows.get(window.label()) {
+                if let Some(close) = desktop.close_request.lock().unwrap().as_ref() {
+                    api.prevent_close();
+                    let _ = close.send(());
+                }
+            }
+        }
+        WindowEvent::Destroyed => windows.remove(window.label()),
+        _ => (),
+    }
+}
+
+#[tauri::command]
+pub async fn new_window(window: WebviewWindow) -> Result<(), String> {
+    open(window.app_handle(), Desktop::default())
+}
+
+#[tauri::command]
+pub async fn window_ready(
+    desktop: Caller,
+    window: WebviewWindow,
+    close: Channel<()>,
+) -> Result<(), String> {
+    *desktop.close_request.lock().unwrap() = Some(close);
+    window.show().map_err(|e| e.to_string())?;
+    let _ = window.set_focus();
+    Ok(())
+}
+
+// The generic Tauri window commands take a target label. Expose only actions
+// that operate on the webview making this request.
+#[tauri::command]
+pub async fn window_action(
+    window: WebviewWindow,
+    action: String,
+    title: Option<String>,
+) -> Result<(), String> {
+    match action.as_str() {
+        "minimize" => window.minimize(),
+        "maximize" => {
+            if window.is_maximized().map_err(|e| e.to_string())? {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+        }
+        "drag" => window.start_dragging(),
+        "destroy" => window.destroy(),
+        "title" => window.set_title(&title.ok_or("Missing title.")?),
+        _ => return Err("Unknown window action.".into()),
+    }
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Remote, Target};
+
+    #[test]
+    fn closing_one_window_never_reassigns_its_grants() {
+        let windows = Windows::default();
+        let local = windows.insert(Desktop::default()).unwrap();
+        let ssh = windows
+            .insert(Desktop {
+                remote: Some(Remote::new(
+                    Target::new("host".into(), "~".into(), false).unwrap(),
+                    None,
+                )),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(windows.get(&local).unwrap().host(), None);
+        assert_eq!(windows.get(&ssh).unwrap().host(), Some("host"));
+        windows.remove(&local);
+        let next = windows.insert(Desktop::default()).unwrap();
+        assert_ne!(local, next);
+        assert!(windows.get(&local).is_none());
+        assert_eq!(windows.get(&ssh).unwrap().host(), Some("host"));
+    }
+}

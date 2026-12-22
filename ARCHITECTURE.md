@@ -13,7 +13,7 @@ Four decisions shape the design.
 
 ## Start with a file or directory
 
-The local launcher offers **Open File**, **Open Folder**, recent entries and the **Local** status button. The SSH dialog collects a host and an optional path. With no path, the bridge lists a single remote directory before the user chooses a grant. A fresh process takes over the window when crossing the local/remote boundary. A single-file grant opens just that file. It does not authorize a scan of its parent or Git repository.
+The local launcher offers **Open File**, **Open Folder**, recent entries and the **Local** status button. The SSH dialog collects a host and an optional path. With no path, the bridge lists a single remote directory before the user chooses a grant. Crossing the local/remote boundary creates a new WebView with a fresh grant. It replaces an empty launcher and leaves an open local workspace intact. A single-file grant opens just that file. It does not authorize a scan of its parent or Git repository.
 
 ```text
                        Trusted launcher
@@ -32,7 +32,7 @@ The local launcher offers **Open File**, **Open Folder**, recent entries and the
         local files and PTYs            remote files and PTYs
 ```
 
-Use **Tauri 2, TypeScript with native DOM APIs, Monaco and one workspace executable, `faird`**. Both windows run on the user's machine in separate processes. Local and remote sessions run the same backend source built for the appropriate target. Both use the same protocol, including cancellation and error handling. Running the local backend as a child process also keeps filesystem stalls out of the desktop event loop.
+Use **Tauri 2, TypeScript with native DOM APIs, Monaco and one workspace executable, `faird`**. Each operating system account runs one FairEdit desktop process with independent windows. Local and remote sessions run the same backend source built for the appropriate target. Both use the same protocol, including cancellation and error handling. Running the local backend as a child process also keeps filesystem stalls out of the desktop event loop.
 
 | Component | Responsibility |
 | --- | --- |
@@ -41,6 +41,14 @@ Use **Tauri 2, TypeScript with native DOM APIs, Monaco and one workspace executa
 | Shared protocol specification | Versioned message types, bounded decoding, request IDs, errors and compatibility fixtures |
 | `faird` | Workspace lifetime, terminal PTYs, file access, document versions, search, Git status and history |
 | Worker processes | Isolate Git metadata reads and image decoding with separate deadlines and memory budgets |
+
+### Process and window lifetime
+
+The [launcher](src-tauri/src/instance.rs) resolves relative local paths before forwarding an open request. A later launch sends one bounded request, waits for acknowledgement and exits. On Linux and macOS an advisory lock protects a Unix socket in a private directory. Both ends check the peer UID. On Windows a local named pipe uses the account SID in its name and access rules. The client checks the server owner before forwarding. Version and platform queries exit independently. The operating system may run its own WebView helpers.
+
+The [window registry](src-tauri/src/windows.rs) assigns up to 32 live windows distinct, non-reused labels. It installs state before the WebView loads. Every workspace command obtains its state from the invoking WebView. A session number also has to match the active backend in that window. Only the native launcher, picker or a verified history entry can grant a local path. **New Window** always creates an empty local window. A window cannot name another window as the target of a title, close or other control request.
+
+Each window owns its connection, picker, transfer slot, editor models and close confirmation. Destroying one window retires its label immediately and releases its resources outside the window destruction callback. On macOS, Finder and the Dock use the same native window creation path. The Dock reads a bounded in-memory snapshot of recent folders and checks the selected entry again before opening it.
 
 ### Workspace selection and history
 
@@ -97,7 +105,7 @@ Ship the native backend next to the desktop executable. A single solid XZ stream
 
 Assume a hostile host can replace its copy of `faird`, invent any reply, stall, or misreport a successful save. The desktop must enforce its own policy even if the peer ignores every rule. Viewing remote data inevitably consumes local memory, CPU and bandwidth. The goal is to bound those costs and deny the peer authority over local files, credentials, processes and settings.
 
-- **Separate processes and grants.** Launch each remote workspace in a separate desktop process with its own WebView storage. The trusted connection component handles authentication and hands over a stream bound to the selected host. An SSH process has no local workspace grant or local terminal. Its only process transition is to a new empty local window, with no paths or command arguments from the server. Native code rejects requests to open local workspaces or choose another endpoint. The separate transfer commands ask the user to pick one local file. Only native code receives that path. The WebView denies navigation and popups. Its [Tauri capabilities](https://v2.tauri.app/security/capabilities/) omit general filesystem and shell access. Stronger OS-level confinement remains a separate goal.
+- **Separate grants.** A remote window has a private WebView, a fixed SSH target and no local workspace or terminal grant. Its only local transition opens a blank window without path or command arguments. Explicit transfers require a native file dialog. Native code refuses other SSH targets, window labels and local paths from a remote window. The WebView denies navigation and popups. Its [Tauri capabilities](https://v2.tauri.app/security/capabilities/) omit general filesystem, shell, event and window-control APIs. Windows share the Rust process, so a crash or compromise of that process can affect every window.
 - **Bind requests to the caller.** The desktop chooses the connection from the calling window. The peer can only reply to outstanding requests, including explicit subscriptions. A returned path, URI, request ID or file handle cannot select a different endpoint. Disconnect revokes all connection handles. A reattached workspace issues fresh handles after authorization. A failed remote operation never falls back to a local path.
 - **Treat content as data.** Render filenames, search snippets, diagnostics and Git output as text. Make control characters visible in labels. Disable automatic links, active web content, project scripts and repository-supplied settings. Ship Monaco, the terminal component, language definitions and workers with the application. Omit the extension host, marketplace and dynamic plugin loader.
 - **Constrain SSH.** Verify host keys, block unexpected changes, and disable agent, X11 and port forwarding. Avoid shared control connections and peer-selected proxy commands. See [OpenSSH client configuration](https://man.openbsd.org/ssh_config).

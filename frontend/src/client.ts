@@ -34,7 +34,7 @@ export function connectionInfo() {
   return invoke<Endpoint | null>('connection_info')
 }
 export function switchWindow(endpoint?: Endpoint, install = false) {
-  return invoke<void>('switch_window', {
+  return invoke<boolean>('switch_window', {
     host: endpoint?.host,
     path: endpoint?.path,
     focus: endpoint?.focus,

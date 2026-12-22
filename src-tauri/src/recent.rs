@@ -107,14 +107,38 @@ impl Recent {
 pub struct History {
     directory: PathBuf,
     gate: Arc<Mutex<()>>,
+    #[cfg(target_os = "macos")]
+    dock: Arc<Mutex<Vec<Recent>>>,
 }
 
 impl History {
     pub fn new(directory: PathBuf) -> Self {
-        Self {
+        let history = Self {
             directory,
             gate: Default::default(),
-        }
+            #[cfg(target_os = "macos")]
+            dock: Default::default(),
+        };
+        #[cfg(target_os = "macos")]
+        history.update_dock(history.load());
+        history
+    }
+
+    // AppKit asks for a synchronous menu. Never open a file or wait for a
+    // history writer on the main thread while the Dock is tracking a click.
+    #[cfg(target_os = "macos")]
+    fn update_dock(&self, entries: Vec<Recent>) {
+        let folders = entries
+            .into_iter()
+            .filter(|r| r.file.is_none())
+            .take(10)
+            .collect();
+        *self.dock.lock().unwrap() = folders;
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn dock_folders(&self) -> Vec<Recent> {
+        self.dock.lock().unwrap().clone()
     }
 
     fn load(&self) -> Vec<Recent> {
@@ -169,6 +193,8 @@ impl History {
         tmp.write_all(&encoded)?;
         tmp.persist(self.directory.join("recent.json"))
             .map_err(|e| e.error)?;
+        #[cfg(target_os = "macos")]
+        self.update_dock(entries);
         // Explicit unlock also covers a concurrent fork before exec.
         lock.unlock()
     }

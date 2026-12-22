@@ -1,6 +1,6 @@
 //! Only the local desktop can write User settings. A remote connection may
 //! supply bounded display preferences for its own window, never local paths.
-use crate::{Desktop, Reply};
+use crate::{Caller, Reply};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -175,7 +175,7 @@ impl Settings {
 
 #[tauri::command]
 pub async fn settings(
-    desktop: State<'_, Desktop>,
+    desktop: Caller,
     store: State<'_, Settings>,
     session: Option<u64>,
     scope: String,

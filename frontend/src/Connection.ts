@@ -1,4 +1,4 @@
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { win } from './window'
 import {
   connectionInfo,
   Endpoint,
@@ -14,7 +14,6 @@ import type { Item } from './Menu'
 import { RemotePicker, type Choice } from './RemotePicker'
 import type { Recents } from './Recent'
 
-const win = getCurrentWindow()
 const durations = new Map([
   [1800, '30 minutes'],
   [28800, '8 hours'],
@@ -106,10 +105,9 @@ export class Connection {
     if (host) await this.launchHost({ host, path }, install)
   }
   async launchHost(endpoint: Endpoint, install = false) {
-    if (this.endpoint || !(await this.leave())) return
+    if (this.endpoint) return
     try {
-      await switchWindow(endpoint, install)
-      await win.destroy()
+      if (await switchWindow(endpoint, install)) await win.destroy()
     } catch (e) {
       report(e)
     }

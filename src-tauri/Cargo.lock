@@ -793,6 +793,7 @@ dependencies = [
  "flate2",
  "gtk",
  "hex",
+ "libc",
  "lzma-rust2",
  "objc2",
  "objc2-app-kit",

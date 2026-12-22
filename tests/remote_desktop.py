@@ -251,10 +251,10 @@ def test_status_button(host, path, temp):
         type_text(path)
         # Clear the installation checkbox. Use only the existing managed server.
         key("Tab", "space", "shift+Tab", "Return")
-        assert local.wait(timeout=8) == 0
         remote = wait_for(lambda: window_with_title(lambda name: "[SSH: " + host + "]" in name),
                           "SSH status button connection", 25)
         pid = int(xdo("getwindowpid", remote))
+        assert pid == local.pid
         first_bridge = wait_for(lambda: ssh_pid(pid), "SSH transport")
         press_menu(remote, "Down", "Down", "Down", "Return")  # Keep for 8 hours.
         time.sleep(.4)
@@ -268,7 +268,7 @@ def test_status_button(host, path, temp):
         press_menu(remote, "Up", "Return")
         back = wait_for(lambda: window_with_title(lambda name: name == "FairEdit"), "empty local window")
         time.sleep(.2)
-        assert int(xdo("getwindowpid", back)) != pid
+        assert int(xdo("getwindowpid", back)) == pid
         xdo("windowfocus", back)
         click(back, 1329, 18)
         wait_for(lambda: not xdo("search", "--onlyvisible", "--class", "^Fairedit$"), "window shutdown")

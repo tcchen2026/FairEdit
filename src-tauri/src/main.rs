@@ -4,6 +4,7 @@
 mod backend;
 #[cfg(target_os = "macos")]
 mod finder;
+mod instance;
 mod payload;
 mod protocol;
 mod recent;
@@ -11,17 +12,21 @@ mod remote;
 mod settings;
 mod ssh;
 mod transfer;
+mod windows;
+
+use windows::{Caller, Windows};
 
 use backend::{Backend, Reply};
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
+use instance::Launch;
 use recent::{History, Recent};
 use remote::{Remote, Selection};
 use serde_json::{json, Value};
 use ssh::Target;
 use std::{
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -34,7 +39,11 @@ use tokio::sync::oneshot;
 struct Desktop {
     remote: Option<Remote>,
     switching: AtomicBool,
+    close_request: Mutex<Option<Channel<()>>>,
     startup: Mutex<Startup>,
+    expected_local: Option<Recent>,
+    #[cfg(windows)]
+    profile: Option<tempfile::TempDir>,
     backend: Mutex<Option<Active>>,
     focus: Option<String>,
     transfers: transfer::Transfers,
@@ -67,6 +76,24 @@ struct Active {
 }
 
 impl Desktop {
+    fn local(path: PathBuf) -> Self {
+        Self {
+            startup: Mutex::new(Startup::Open(path)),
+            ..Default::default()
+        }
+    }
+
+    fn close(&self) {
+        self.transfers.cancel();
+        if let Some(remote) = &self.remote {
+            remote.cancel_picker();
+        }
+        let active = self.backend.lock().unwrap().take();
+        if let Some(active) = active {
+            active.connection.stop();
+        }
+    }
+
     fn host(&self) -> Option<&str> {
         self.remote.as_ref().map(|r| r.target.host.as_str())
     }
@@ -103,7 +130,7 @@ impl Desktop {
 
 #[tauri::command]
 async fn recent_entries(
-    desktop: State<'_, Desktop>,
+    desktop: Caller,
     history: State<'_, History>,
 ) -> Result<Vec<Recent>, String> {
     Ok(history.list(desktop.host()))
@@ -111,7 +138,7 @@ async fn recent_entries(
 
 #[tauri::command]
 async fn forget_recent(
-    desktop: State<'_, Desktop>,
+    desktop: Caller,
     history: State<'_, History>,
     item: Option<Recent>,
 ) -> Result<(), String> {
@@ -121,12 +148,7 @@ async fn forget_recent(
 }
 
 #[tauri::command]
-async fn remote_picker(
-    desktop: State<'_, Desktop>,
-    picker: u64,
-    action: String,
-    args: Value,
-) -> Reply {
+async fn remote_picker(desktop: Caller, picker: u64, action: String, args: Value) -> Reply {
     let remote = desktop.remote.as_ref().ok_or("No SSH host.")?;
     remote.browse(picker, &action, args).await
 }
@@ -210,34 +232,9 @@ async fn pick(
     rx.await.map_err(|e| e.to_string())
 }
 
-// A new AppImage window needs its own mount when the parent exits.
-fn desktop_path() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    #[cfg(target_os = "linux")]
-    if let (Some(dir), Some(image)) = (std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")) {
-        let image = PathBuf::from(image);
-        if image.is_absolute() && exe == PathBuf::from(dir).join("usr/bin/fairedit") {
-            return Ok(image);
-        }
-    }
-    Ok(exe)
-}
-
-fn open_local_window(path: PathBuf) -> Result<(), String> {
-    let mut child = Command::new(desktop_path()?)
-        .arg(path)
-        .stdin(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
-}
-
 #[cfg(any(target_os = "macos", all(test, unix)))]
 fn finder_document(
-    desktop: &Desktop,
+    desktop: Option<&Desktop>,
     url: tauri::Url,
     launch: impl FnOnce(PathBuf) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -254,15 +251,14 @@ fn finder_document(
     if !path.is_absolute() || path.as_os_str().as_encoded_bytes().contains(&0) {
         return Ok(());
     }
-    if desktop.remote.is_none() {
+    if let Some(desktop) = desktop.filter(|d| d.remote.is_none()) {
         let mut startup = desktop.startup.lock().unwrap();
         if matches!(*startup, Startup::Empty) {
             *startup = Startup::Open(path);
             return Ok(());
         }
     }
-    // Finder can address an existing SSH process. No local path travels
-    // through that window's webview or over its SSH transport.
+    // Only a new local window receives a later Finder selection.
     launch(path)
 }
 
@@ -286,7 +282,7 @@ async fn open_workspace(
     history: State<'_, History>,
     events: Channel<Value>,
     window: WebviewWindow,
-    desktop: State<'_, Desktop>,
+    desktop: Caller,
 ) -> Reply {
     if let Some(remote) = &desktop.remote {
         if mode != "choose"
@@ -320,7 +316,7 @@ async fn open_workspace(
                 .clone()
                 .or_else(|| std::env::current_dir().ok());
             pick(
-                window,
+                window.clone(),
                 if mode == "folder" {
                     Pick::Folder
                 } else {
@@ -346,13 +342,18 @@ async fn open_workspace(
                 return Ok(json!({"open":name}));
             }
         }
-        open_local_window(path)?;
+        windows::open(window.app_handle(), Desktop::local(path))?;
         return Ok(Value::Null);
     }
     let backend = Backend::local(path, events)?;
     let mut info = backend.call("info", json!({})).await?;
-    if let Some(recent) = recent.as_ref().filter(|_| mode == "recent") {
-        recent.verify_local(&info)?;
+    let expected = match mode.as_str() {
+        "startup" => desktop.expected_local.as_ref(),
+        "recent" => recent.as_ref(),
+        _ => None,
+    };
+    if let Some(expected) = expected {
+        expected.verify_local(&info)?;
     }
     info["session"] = backend.generation.into();
     *desktop.folder.lock().unwrap() = if info["only"] == "" {
@@ -395,7 +396,7 @@ fn paste(window: WebviewWindow) -> Result<bool, String> {
 
 #[tauri::command]
 async fn request(
-    desktop: State<'_, Desktop>,
+    desktop: Caller,
     history: State<'_, History>,
     session: u64,
     op: String,
@@ -463,70 +464,53 @@ async fn request(
 }
 
 #[tauri::command]
-fn connection_info(desktop: State<'_, Desktop>) -> Value {
+fn connection_info(desktop: Caller) -> Value {
     match &desktop.remote {
         Some(r) => json!({"host":r.target.host,"path":r.target.path,"focus":desktop.focus}),
         None => Value::Null,
     }
 }
 
-// Replace the window with a clean process. An SSH process can return only to
-// an empty window, with no path, no shell command and no previous local grant.
+// A transition always builds a new webview. An SSH caller can request only
+// an empty local window. A working local editor stays open beside a new SSH window.
 #[tauri::command]
-fn switch_window(
-    desktop: State<'_, Desktop>,
+async fn switch_window(
+    desktop: Caller,
+    window: WebviewWindow,
     host: Option<String>,
     path: Option<String>,
     focus: Option<String>,
     file: Option<bool>,
     install: bool,
-) -> Result<(), String> {
-    let mut child = Command::new(desktop_path()?);
-    match (&desktop.remote, host, path) {
-        (None, Some(host), Some(path)) => {
-            let target = Target::new(host, path, install)?;
-            child.arg("--ssh").arg(target.host).arg(target.path);
-            if let Some(single) = file {
-                child.arg(if single { "--file" } else { "--folder" });
-            }
-            if let Some(file) = focus {
-                if !protocol::relative(&file) {
-                    return Err("Invalid remote file.".into());
-                }
-                child.arg("--goto").arg(file);
-            }
-            if target.install {
-                child.arg("--install");
-            }
+) -> Result<bool, String> {
+    let next = match (&desktop.remote, host, path) {
+        (None, Some(host), Some(path)) => Desktop::ssh(host, path, install, file, focus)?,
+        (Some(_), None, None) if !install && focus.is_none() && file.is_none() => {
+            Desktop::default()
         }
-        (Some(_), None, None) if !install && focus.is_none() && file.is_none() => (),
         _ => return Err("The window cannot change its SSH endpoint.".into()),
-    }
+    };
     if desktop.switching.swap(true, Ordering::AcqRel) {
         return Err("Changing windows.".into());
     }
-    match child.stdin(Stdio::null()).spawn() {
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-            Ok(())
-        }
-        Err(e) => {
-            desktop.switching.store(false, Ordering::Release);
-            Err(e.to_string())
-        }
+    let result = windows::open(window.app_handle(), next);
+    let replace = desktop.remote.is_some() || desktop.backend.lock().unwrap().is_none();
+    if !replace || result.is_err() {
+        desktop.switching.store(false, Ordering::Release);
     }
+    result.map(|_| replace)
 }
 
-fn options() -> Result<Desktop, String> {
+fn options() -> Result<Launch, String> {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
     if first.as_deref() != Some(std::ffi::OsStr::new("--ssh")) {
-        return Ok(Desktop {
-            startup: Mutex::new(first.map_or(Startup::Empty, |arg| Startup::Open(arg.into()))),
-            ..Default::default()
-        });
+        return match first {
+            None => Ok(Launch::Blank),
+            Some(arg) => std::path::absolute(arg)
+                .map(|path| Launch::Local(path.into_os_string()))
+                .map_err(|e| e.to_string()),
+        };
     }
     let usage =
         "Usage: fairedit --ssh HOST [PATH] [--file | --folder] [--goto RELATIVE_FILE] [--install]";
@@ -557,21 +541,46 @@ fn options() -> Result<Desktop, String> {
             return Err(usage.into());
         }
     }
-    let target = Target::new(host, path.unwrap_or_default(), install)?;
-    if focus.is_some() {
-        if file == Some(true) {
-            return Err(usage.into());
-        }
-        file = Some(false);
-    }
-    if file.is_some() && target.path.is_empty() {
-        return Err(usage.into());
-    }
-    Ok(Desktop {
-        remote: Some(Remote::new(target, file)),
+    Ok(Launch::Ssh {
+        host,
+        path: path.unwrap_or_default(),
+        install,
+        file,
         focus,
-        ..Default::default()
     })
+}
+
+impl Desktop {
+    fn ssh(
+        host: String,
+        path: String,
+        install: bool,
+        mut file: Option<bool>,
+        focus: Option<String>,
+    ) -> Result<Self, String> {
+        let target = Target::new(host, path, install)?;
+        if let Some(name) = &focus {
+            if file == Some(true) || !protocol::relative(name) {
+                return Err("Invalid remote file.".into());
+            }
+            file = Some(false);
+        }
+        if file.is_some() && target.path.is_empty() {
+            return Err("Select a remote folder or file.".into());
+        }
+        Ok(Desktop {
+            #[cfg(windows)]
+            profile: Some(
+                tempfile::Builder::new()
+                    .prefix("fairedit-ssh-")
+                    .tempdir()
+                    .map_err(|e| e.to_string())?,
+            ),
+            remote: Some(Remote::new(target, file)),
+            focus,
+            ..Default::default()
+        })
+    }
 }
 
 fn probe_cli() -> Result<String, String> {
@@ -632,24 +641,25 @@ fn main() {
         println!("FairEdit {}", env!("FAIREDIT_VERSION"));
         return;
     }
-    let desktop = options().unwrap_or_else(|e| {
-        eprintln!("{e}");
+    let fail = |error: String| -> ! {
+        eprintln!("FairEdit: {error}");
         std::process::exit(2)
-    });
-    let remote = desktop.remote.is_some();
+    };
+    let launch = options().unwrap_or_else(|e| fail(e));
+    let Some(primary) = instance::claim(&launch).unwrap_or_else(|e| fail(e.to_string())) else {
+        return;
+    };
+    let desktop = launch.desktop().unwrap_or_else(|e| fail(e));
     let app = tauri::Builder::default()
-        .manage(desktop)
+        .manage(Windows::default())
+        .on_window_event(windows::on_event)
         .setup(move |app| {
             app.manage(History::new(app.path().app_local_data_dir()?));
             app.manage(settings::Settings(
                 app.path().config_dir()?.join("fairedit"),
             ));
-            let config = &app.config().app.windows[0];
-            tauri::WebviewWindowBuilder::from_config(app, config)?
-                .incognito(remote)
-                .on_navigation(app_page)
-                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                .build()?;
+            windows::open(app.handle(), desktop).map_err(std::io::Error::other)?;
+            primary.listen(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -663,6 +673,9 @@ fn main() {
             paste,
             request,
             connection_info,
+            windows::new_window,
+            windows::window_ready,
+            windows::window_action,
             switch_window
         ])
         .build(tauri::generate_context!())
@@ -683,7 +696,7 @@ mod tests {
         let desktop = Desktop::default();
         let mut children = Vec::new();
         let mut send = |url: &str| {
-            finder_document(&desktop, tauri::Url::parse(url).unwrap(), |path| {
+            finder_document(Some(&desktop), tauri::Url::parse(url).unwrap(), |path| {
                 children.push(path);
                 Ok(())
             })
@@ -725,7 +738,7 @@ mod tests {
         };
         let mut opened = None;
         finder_document(
-            &desktop,
+            Some(&desktop),
             tauri::Url::parse("file:///tmp/local.md").unwrap(),
             |path| {
                 opened = Some(path);

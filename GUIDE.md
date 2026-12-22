@@ -28,6 +28,10 @@ From a built checkout on Linux or macOS, run one of these commands.
 
 With no argument the welcome screen offers **Open File**, **Open Folder**, **Connect to SSH Host** and recent items. A single-file window can edit the selected file. Open a folder to browse its contents, search, inspect Git status and history, and run a shell. Selecting another file inside the folder opens a tab. Picking a local file outside the folder opens a separate window.
 
+Choose **File → New Window** or press **Ctrl+Shift+N** (**Cmd+Shift+N** on macOS) to work in another folder or on another machine. Windows share one FairEdit desktop process per operating system account. Each keeps its own tabs, terminals, SSH session and transfer. Opening another file from the system file manager or launching FairEdit again creates another window. Up to 32 windows can be open at once.
+
+On macOS, right-click the running FairEdit icon in the Dock to choose **New Window** or **Recent Folders**. The latter offers up to ten local and SSH folders. Closing the last window keeps the Dock menu available. Click the icon to reopen an empty window.
+
 ### Browsing tabs
 
 Each file tab shows its state next to the close button. Hover over the marker for a description.
@@ -93,6 +97,7 @@ The color theme button switches between **Graphite** (default), **Black** (black
 
 | Action | Shortcut |
 | --- | --- |
+| New window | Ctrl+Shift+N |
 | Open file or folder | Ctrl+O or Ctrl+Shift+O |
 | Open or filter recent items | Ctrl+R |
 | Open Settings | Ctrl+, |
@@ -115,7 +120,7 @@ The color theme button switches between **Graphite** (default), **Black** (black
 
 ## Connect over SSH
 
-Click **Local** in the lower-left corner. Enter an OpenSSH alias such as `rpi` or `user@host`. Leave the path blank to browse from the remote home directory, or supply a folder or file to open directly. Relative paths start in the remote home directory. The installation checkbox permits first-time setup at `~/.fairedit/faird`. Older managed servers update automatically. Connecting replaces the local window after any required confirmation. The remote status button shows **SSH: host**.
+Click **Local** in the lower-left corner. Enter an OpenSSH alias such as `rpi` or `user@host`. Leave the path blank to browse from the remote home directory, or supply a folder or file to open directly. Relative paths start in the remote home directory. The installation checkbox permits first-time setup at `~/.fairedit/faird`. Older managed servers update automatically. Connecting replaces an empty launcher. If a local workspace is open, the SSH connection opens beside it. The remote status button shows **SSH: host**.
 
 In the remote picker, double-click a folder to enter it or select it and choose **Open Folder**. Double-click a regular file to open it. **Ctrl+L** focuses the path field, **Tab** completes a visible match, **Enter** goes to a path and **Alt+Up** goes to the parent. **Show hidden** includes dotfiles. Typing a dot prefix also reveals matching hidden entries. Large folders use pages. A sparse prefix may have no matches on the current page.
 
@@ -158,7 +163,7 @@ In a connected SSH window, select **Update Remote Service Now** from the Command
 
 ### Remote boundary
 
-Each SSH window runs in a separate desktop process with a private WebView and one fixed SSH destination. An SSH window cannot start a local workspace or shell. Explicit uploads and downloads each require a native dialog for one local file. Git, search, image decoding and the PTY stay on the chosen host. Local code validates inbound messages, limits their size and blocks WebView navigation, forwarded connections, terminal clipboard commands and automatic link opening. A host can still lie about file contents or saves, send misleading output, exhaust its own resources or cause disconnection. This is application-level isolation. It does not sandbox every OS component. See [the trust model](ARCHITECTURE.md#keep-remote-data-away-from-local-authority).
+Each SSH window has a private WebView and one fixed SSH destination. Native code uses the calling window to select its workspace. All windows share the desktop process. An SSH window cannot start a local workspace or shell. Explicit uploads and downloads each require a native dialog for one local file. Git, search, image decoding and the PTY stay on the chosen host. Local code validates inbound messages, limits their size and blocks WebView navigation, forwarded connections, terminal clipboard commands and automatic link opening. A host can still lie about file contents or saves, send misleading output, exhaust its own resources or cause disconnection. This is application-level isolation. It does not sandbox every OS component. See [the trust model](ARCHITECTURE.md#keep-remote-data-away-from-local-authority).
 
 ### Transfer a file
 

@@ -1,6 +1,6 @@
 //! A user picks one local file in a native dialog for each transfer. The SSH
 //! peer and the WebView never supply a local path or receive a local handle.
-use crate::{backend::Backend, pick, protocol, Desktop, Pick};
+use crate::{backend::Backend, pick, protocol, Caller, Pick};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::{
@@ -11,7 +11,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{ipc::Channel, State, WebviewWindow};
+use tauri::{ipc::Channel, WebviewWindow};
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncWriteExt},
@@ -36,6 +36,10 @@ struct Transfer<'a> {
 }
 
 impl Transfers {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+
     fn begin(&self, session: u64, progress: Channel<Value>) -> Result<Transfer<'_>, String> {
         let mut current = self.active.lock().unwrap();
         if current.is_some() {
@@ -261,7 +265,7 @@ async fn upload(
 
 #[tauri::command]
 pub async fn transfer(
-    desktop: State<'_, Desktop>,
+    desktop: Caller,
     window: WebviewWindow,
     session: u64,
     direction: String,
@@ -309,10 +313,10 @@ pub async fn transfer(
 }
 
 #[tauri::command]
-pub fn cancel_transfer(desktop: State<'_, Desktop>, session: u64) {
+pub fn cancel_transfer(desktop: Caller, session: u64) {
     let current = desktop.transfers.active.lock().unwrap();
     if *current == Some(session) {
-        desktop.transfers.cancelled.store(true, Ordering::Release)
+        desktop.transfers.cancel()
     }
 }
 

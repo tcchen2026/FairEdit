@@ -9,7 +9,7 @@ import { pasteText } from './clipboard'
 import { TerminalSession, Terminals } from './Terminal'
 import { contextMenu, type Item } from './Menu'
 import { Preview, previewable } from './Preview'
-import { getCurrentWindow } from '@tauri-apps/api/window'
+import { win } from './window'
 
 type Page = Doc | TerminalSession | DiffView
 type Destination = string | TerminalSession | DiffView
@@ -358,7 +358,7 @@ export class Tabs {
     }
     this.changed(doc)
     this.draw()
-    void getCurrentWindow().setTitle(
+    void win.setTitle(
       [
         doc ? label(nameOf(doc.path)) : (terminal?.title ?? (this.reviewing ? this.diff.title : undefined)),
         doc?.preview && 'Preview',
@@ -712,9 +712,10 @@ export class Tabs {
         byId('tabs').contains(focused) ||
         byId('review').contains(focused)
       const last = this.history[this.at]
-      const prior = this.reviewing
-        ? this.pages.find((page) => (isDoc(page) ? page.path === last : page === last))
-        : undefined
+      const prior =
+        this.reviewing || this.terminal
+          ? this.pages.find((page) => (isDoc(page) ? page.path === last : page === last))
+          : undefined
       this.show(prior || this.pages[i] || this.pages[i - 1], undefined, true, focusNext)
     } else {
       this.draw()

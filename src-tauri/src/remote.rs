@@ -112,6 +112,10 @@ impl Remote {
         }
     }
 
+    pub fn cancel_picker(&self) {
+        *self.picker.lock().unwrap() = Picker::default();
+    }
+
     pub async fn update_service(&self) -> Result<bool, String> {
         let _guard = self
             .updating
