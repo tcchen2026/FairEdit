@@ -55,13 +55,38 @@ fn permission(kind: PermissionKind) -> PermissionResponse {
     }
 }
 
-#[derive(Default)]
 pub struct Windows {
     next: AtomicU64,
     live: Mutex<HashMap<String, Arc<Desktop>>>,
+    #[cfg(any(windows, target_os = "linux"))]
+    profiles: tempfile::TempDir,
 }
 
 impl Windows {
+    pub fn new() -> std::io::Result<Self> {
+        Ok(Self {
+            next: AtomicU64::new(0),
+            live: Mutex::default(),
+            #[cfg(any(windows, target_os = "linux"))]
+            profiles: {
+                let mut builder = tempfile::Builder::new();
+                #[cfg(target_os = "linux")]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    builder.permissions(std::fs::Permissions::from_mode(0o700));
+                }
+                builder.prefix("fairedit-profiles-").tempdir()?
+            },
+        })
+    }
+
+    // Tauri exits the process without dropping managed state. Only clean up
+    // the private root created by this process, never another instance's data.
+    #[cfg(any(windows, target_os = "linux"))]
+    pub fn cleanup(&self) {
+        remove_profile(self.profiles.path());
+    }
+
     fn insert(&self, desktop: Desktop) -> Result<String, String> {
         let mut live = self.live.lock().unwrap();
         if live.len() >= LIMIT {
@@ -79,13 +104,37 @@ impl Windows {
     }
 
     fn remove(&self, label: &str) {
-        let closed = self.live.lock().unwrap().remove(label);
-        if let Some(desktop) = closed {
-            // Dropping an IPC channel can call back into Wry. Never do that
-            // while the main thread is removing the native window.
-            tauri::async_runtime::spawn_blocking(move || desktop.close());
+        let mut live = self.live.lock().unwrap();
+        let Some(desktop) = live.remove(label) else {
+            return;
+        };
+        #[cfg(any(windows, target_os = "linux"))]
+        if !live.is_empty() {
+            let path = self.profiles.path().join(label);
+            tauri::async_runtime::spawn_blocking(move || remove_profile(&path));
+        }
+        drop(live);
+        // Dropping an IPC channel can call back into Wry. Never do that
+        // while the main thread is removing the native window.
+        tauri::async_runtime::spawn_blocking(move || desktop.close());
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn remove_profile(path: &std::path::Path) {
+    // WebView2 can hold files open briefly after the native window is gone.
+    for delay in [0, 25, 50, 100, 200, 400] {
+        if delay != 0 {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+        }
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) if cfg!(windows) => continue,
+            Err(_) => break,
         }
     }
+    eprintln!("Could not remove temporary WebView data.");
 }
 
 // Tauri supplies the calling webview. No command accepts a destination label
@@ -112,30 +161,15 @@ impl<'a> CommandArg<'a, tauri::Wry> for Caller {
 pub fn open(app: &AppHandle, desktop: Desktop) -> Result<(), String> {
     let windows = app.state::<Windows>();
     let mut config = app.config().app.windows[0].clone();
-    // Tauri registers Linux schemes once per data directory. Every private
-    // WebKit context needs its own registration, including local windows.
-    #[cfg(any(windows, target_os = "linux"))]
-    let (desktop, profile) = {
-        let profile = tempfile::Builder::new()
-            .prefix("fairedit-window-")
-            .tempdir()
-            .map_err(|e| e.to_string())?;
-        let path = profile.path().to_owned();
-        (
-            Desktop {
-                _profile: Some(profile),
-                ..desktop
-            },
-            path,
-        )
-    };
     config.url = tauri::WebviewUrl::CustomProtocol(browser::BLANK.parse().unwrap());
     config.label = windows.insert(desktop)?;
     let gate = browser::Gate::default();
     let navigation = gate.clone();
     let result = WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
+        // Tauri registers Linux schemes once per data directory. Every private
+        // WebKit context needs its own registration, including local windows.
         #[cfg(any(windows, target_os = "linux"))]
-        let builder = builder.data_directory(profile);
+        let builder = builder.data_directory(windows.profiles.path().join(&config.label));
         builder
             .incognito(true)
             .general_autofill_enabled(false)
@@ -262,9 +296,26 @@ mod tests {
         }
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn profile_cleanup_is_private_to_this_run() {
+        let first = Windows::new().unwrap();
+        let second = Windows::new().unwrap();
+        let root = first.profiles.path();
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(root.metadata().unwrap().permissions().mode() & 0o077, 0);
+        }
+        std::fs::create_dir(root.join("workspace-0")).unwrap();
+        first.cleanup();
+        assert!(!root.exists());
+        assert!(second.profiles.path().is_dir());
+    }
+
     #[test]
     fn closing_one_window_never_reassigns_its_grants() {
-        let windows = Windows::default();
+        let windows = Windows::new().unwrap();
         let local = windows.insert(Desktop::default()).unwrap();
         let ssh = windows
             .insert(Desktop {

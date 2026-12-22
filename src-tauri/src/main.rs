@@ -43,8 +43,6 @@ struct Desktop {
     close_request: Mutex<Option<Channel<()>>>,
     startup: Mutex<Startup>,
     expected_local: Option<Recent>,
-    #[cfg(any(windows, target_os = "linux"))]
-    _profile: Option<tempfile::TempDir>,
     backend: Mutex<Option<Active>>,
     focus: Option<String>,
     transfers: transfer::Transfers,
@@ -671,7 +669,7 @@ fn main() {
     };
     let desktop = launch.desktop().unwrap_or_else(|e| fail(e));
     let app = tauri::Builder::default()
-        .manage(Windows::default())
+        .manage(Windows::new().unwrap_or_else(|e| fail(e.to_string())))
         .on_window_event(windows::on_event)
         .setup(move |app| {
             app.manage(History::new(app.path().app_local_data_dir()?));
@@ -701,8 +699,12 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("Cannot launch FairEdit");
-    #[cfg(windows)]
-    app.run(|_, event| {
+    #[cfg(any(windows, target_os = "linux"))]
+    app.run(|app, event| {
+        if let tauri::RunEvent::Exit = event {
+            app.state::<Windows>().cleanup();
+        }
+        #[cfg(windows)]
         if let tauri::RunEvent::ExitRequested { code: None, .. } = event {
             // Tao can wait for a redraw indefinitely on a non-interactive
             // desktop. Wry sends this event after destroying the last window,
@@ -711,8 +713,6 @@ fn main() {
             unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostQuitMessage(0) };
         }
     });
-    #[cfg(not(any(windows, target_os = "macos")))]
-    app.run(|_, _| {});
     #[cfg(target_os = "macos")]
     finder::run(app);
 }
