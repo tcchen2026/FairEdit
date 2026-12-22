@@ -65,19 +65,23 @@ runs:
         cache="$RUNNER_TEMP/fairedit-apt"
         mkdir -p "$cache"
         mv "$cache" "${cache}-restored"
-        mkdir -p "$cache/partial"
+        mkdir "$cache"
+        # Let _apt reach the public packages without opening up RUNNER_TEMP.
+        archives=$(mktemp -d /tmp/fairedit-apt.XXXXXXXX)
+        chmod 0755 "$archives"
         # Only reuse files matching the current signed APT indexes.
         reused=0
         while read -r digest name; do
           file="${cache}-restored/$name"
           if [[ -f $file && ! -L $file ]] && printf '%s  %s\n' "$digest" "$file" | sha256sum -c --status; then
-            mv -- "$file" "$cache/"
+            mv -- "$file" "$archives/"
             ((reused+=1))
           fi
         done < "$RUNNER_TEMP/apt.sha256"
         echo "Reusing $reused verified Ubuntu packages."
-        sudo apt-get -o Dir::Cache::archives="$cache" -o APT::Keep-Downloaded-Packages=true \
+        sudo apt-get -o Dir::Cache::archives="$archives" -o APT::Keep-Downloaded-Packages=true \
           -o Acquire::Retries=3 -y --no-install-recommends install "${packages[@]}"
+        find "$archives" -maxdepth 1 -type f -name '*.deb' -exec cp -t "$cache" -- {} +
     - name: Install Rust targets
       id: rust
       env:
