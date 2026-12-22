@@ -38,7 +38,7 @@ type Args struct {
 	Paths                                                     []string
 	Offset                                                    int64
 	Rows, Cols, Terminal, Length, Retention                   int
-	Regex, CaseSensitive, Hex, Normalize, Hidden              bool
+	Regex, CaseSensitive, Hex, Normalize, Hidden, HomeOnly    bool
 }
 type request struct {
 	ID   uint64

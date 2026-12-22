@@ -216,6 +216,43 @@ def test_app(host, path, bridge, temp):
             app.wait(timeout=5)
 
 
+def test_host_page(host, temp):
+    # No path means a host connection without a workspace. Opening a recent
+    # folder reuses that SSH child. The local window stays in the same process.
+    local = subprocess.Popen([str(BIN), str(temp)], cwd=temp)
+    try:
+        def named(prefix):
+            ids = xdo("search", "--all", "--onlyvisible", "--pid", str(local.pid), "--class", "^Fairedit$")
+            return next((w for w in ids.splitlines() if xdo("getwindowname", w).startswith(prefix)), None)
+
+        first = wait_for(lambda: named(temp.name), "local window")
+        subprocess.run([str(BIN), "--ssh", host], cwd=temp, timeout=12, check=True)
+        remote = wait_for(lambda: named("Connected to " + host), "connected SSH page", 25)
+        transport = ssh_pid(local.pid)
+        assert transport and remote != first
+        xdo("windowfocus", remote)
+        key("ctrl+o")
+        time.sleep(.6)
+        key("Escape")
+        time.sleep(.2)
+        assert ssh_pid(local.pid) == transport
+        key("ctrl+r")
+        time.sleep(.25)
+        key("Return")
+        wait_for(lambda: "[SSH: " + host + "]" in xdo("getwindowname", remote), "recent SSH folder")
+        assert ssh_pid(local.pid) == transport
+        click(remote, 1329, 18)
+        wait_for(lambda: ssh_pid(local.pid) is None, "SSH child cleanup")
+        assert named(temp.name) == first
+        click(first, 1329, 18)
+        assert local.wait(timeout=6) == 0
+        print("SSH home, cancelled browsing and recent folder shared one bridge beside a local window")
+    finally:
+        if local.poll() is None:
+            local.terminate()
+            local.wait(timeout=5)
+
+
 def test_status_button(host, path, temp):
     # This test runs on its own X server. Check that each transition actually
     # replaces the previous window, including a return to an empty local grant.
@@ -244,7 +281,8 @@ def test_status_button(host, path, temp):
         first = wait_for(lambda: window_with_title(lambda name: name == "FairEdit"), "local window")
         time.sleep(.2)
         xdo("windowfocus", first)
-        click(first, 23, 838)
+        # This profile has a recent machine, so the first action opens the form.
+        press_menu(first, "Return")
         time.sleep(.25)
         type_text(host)
         key("Tab", "ctrl+a")
@@ -289,6 +327,7 @@ def main():
         with workspace(args.host) as (path, bridge):
             check_protocol(bridge, path)
             test_app(args.host, path, bridge, args.inside)
+            test_host_page(args.host, args.inside)
             test_status_button(args.host, path, args.inside)
         return
     with tempfile.TemporaryDirectory() as temp:

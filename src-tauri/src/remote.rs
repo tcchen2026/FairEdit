@@ -129,6 +129,28 @@ impl Remote {
         .map_err(|_| "Could not update the remote service.")?
     }
 
+    // The host page borrows the picker transport. No workspace or terminal
+    // exists until the user explicitly selects a file or folder.
+    pub async fn home(&self, id: u64, events: Channel<Value>) -> Result<Value, String> {
+        self.browse(id, "start", Value::Null).await?;
+        let backend = self.browser(id)?;
+        backend.route(events);
+        let page = backend
+            .call("browse", json!({"protocol":1,"path":"~","homeOnly":true}))
+            .await?;
+        self.browser(id)?;
+        Ok(page["dir"].clone())
+    }
+
+    fn browser(&self, id: u64) -> Result<Arc<Backend>, String> {
+        let picker = self.picker.lock().unwrap();
+        picker
+            .backend
+            .clone()
+            .filter(|b| picker.id == id && !b.closed())
+            .ok_or_else(|| "Picker closed.".into())
+    }
+
     // A picker is a separate, disposable transport until the user accepts
     // it. Canceling it cannot disconnect an already open workspace.
     pub async fn browse(&self, id: u64, action: &str, args: Value) -> Result<Value, String> {
@@ -166,14 +188,7 @@ impl Remote {
         if action != "list" {
             return Err("Invalid picker action.".into());
         }
-        let backend = {
-            let picker = self.picker.lock().unwrap();
-            picker
-                .backend
-                .clone()
-                .filter(|_| picker.id == id)
-                .ok_or("Picker closed.")?
-        };
+        let backend = self.browser(id)?;
         let path = args["path"].as_str().ok_or("Missing remote path.")?;
         let query = args["query"].as_str().unwrap_or("");
         let cursor = args["cursor"].as_str().unwrap_or("");

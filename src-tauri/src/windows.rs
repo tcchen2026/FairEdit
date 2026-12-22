@@ -73,12 +73,15 @@ impl<'a> CommandArg<'a, tauri::Wry> for Caller {
 pub fn open(app: &AppHandle, desktop: Desktop) -> Result<(), String> {
     let windows = app.state::<Windows>();
     let remote = desktop.remote.is_some();
-    #[cfg(windows)]
+    // Tauri registers Linux URL schemes once per data directory, while
+    // WebKit creates a fresh context for each private view. Give each its
+    // own key so a second context also receives the app and IPC handlers.
+    #[cfg(any(windows, target_os = "linux"))]
     let profile = desktop.profile.as_ref().map(|dir| dir.path().to_owned());
     let mut config = app.config().app.windows[0].clone();
     config.label = windows.insert(desktop)?;
     let result = WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         let builder = match profile {
             Some(dir) => builder.data_directory(dir),
             None => builder,

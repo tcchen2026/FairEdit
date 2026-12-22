@@ -114,9 +114,13 @@ export class App {
       return items
     })
     window.addEventListener('keydown', (e) => this.shortcuts(e), true)
-    window.addEventListener('focus', () => this.tabs.checkDisk())
+    window.addEventListener('focus', () => {
+      void this.tabs.checkDisk()
+      void this.recent.refresh()
+    })
     void this.connection.init().then((remote) => {
-      if (!remote) {
+      if (remote && this.connection.remote) this.tabs.setHost(this.connection.remote)
+      else {
         void this.recent.refresh()
         void this.pick('startup')
       }
@@ -371,7 +375,7 @@ export class App {
     const command = (id: string) => () => this.tabs.command(id)
     switch (name) {
       case 'Remote':
-        return this.connection.menu(true)
+        return this.connection.endpointMenu()
       case 'File':
         return [
           ['New Window', () => win.create(), 'Ctrl+Shift+N'],

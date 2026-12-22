@@ -136,9 +136,9 @@
   text-align: center;
 }
 #ssh-recent {
-  max-height: 150px;
+  max-height: min(150px, 24vh);
   overflow: auto;
-  margin: -8px 0 16px;
+  margin: 3px 0 16px;
 }
 #ssh-recent .recent-heading {
   color: var(--dim);
@@ -150,6 +150,77 @@
 }
 #ssh-recent .host-badge {
   display: none;
+}
+
+#ssh-recent .recent-machine {
+  width: 100%;
+  padding: 6px 8px;
+  gap: 9px;
+  justify-content: flex-start;
+}
+.recent-machine svg {
+  color: var(--accent);
+  flex: none;
+}
+.recent-machine span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.remote-home .wordmark,
+.remote-home #welcome-label,
+.remote-home .quick [data-open] {
+  display: none;
+}
+#ssh-start {
+  padding: 3px 0 10px;
+  color: var(--dim);
+  font-size: 15px;
+}
+.ssh-mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  margin-bottom: 21px;
+}
+.ssh-mark svg {
+  width: 21px;
+  height: 21px;
+}
+#ssh-start[data-state='connected'] .ssh-mark {
+  color: var(--green);
+}
+#ssh-start[data-state='offline'] .ssh-mark {
+  color: var(--dim);
+}
+#ssh-name {
+  display: block;
+  margin-top: 3px;
+  font-size: clamp(24px, 4cqw, 36px);
+  color: var(--em);
+  font-weight: 500;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.remote-home .workpath {
+  color: var(--dim);
+}
+.remote-home .quick button {
+  height: auto;
+  min-height: 36px;
+  text-align: left;
+  white-space: normal;
+}
+.remote-home .quick button svg {
+  flex: none;
+}
+.remote-empty {
+  font-size: 13px;
+  color: var(--dim);
+  margin: 8px 0;
 }
 
 /* The SSH picker keeps one transport and a bounded window of pages. */

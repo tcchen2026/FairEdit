@@ -57,7 +57,7 @@ The welcome screen shows up to three recent folders and three recent files. An S
 
 Opening a project file restores the folder and focuses that file. A file opened on its own retains its single-file scope. Reopening an item in the current folder preserves the editor tabs and running terminal. Renames and moves update recent paths. A deleted item drops out of the list.
 
-The desktop keeps a local `recent.json` under its application data directory. It stores paths, SSH aliases and the selection type. File contents, passwords and reconnect tickets stay out of history. Local and SSH entries have separate budgets of 16 folders and 16 files each. The local launcher lists both. An SSH window can list and forget items only for its own alias.
+The desktop keeps a local `recent.json` under its application data directory. It stores paths, SSH aliases and the selection type. File contents, passwords and reconnect tickets stay out of history. Local and SSH entries have separate budgets of 16 folders and 16 files each. The local launcher lists both. It remembers up to 16 SSH destinations and shows the latest eight in the status menu. The connection dialog can filter the full list. An SSH window can list and forget items only for its own alias.
 
 ### Settings
 
@@ -120,7 +120,11 @@ The color theme button switches between **Graphite** (default), **Black** (black
 
 ## Connect over SSH
 
-Click **Local** in the lower-left corner. Enter an OpenSSH alias such as `rpi` or `user@host`. Leave the path blank to browse from the remote home directory, or supply a folder or file to open directly. Relative paths start in the remote home directory. The installation checkbox permits first-time setup at `~/.fairedit/faird`. Older managed servers update automatically. Connecting replaces an empty launcher. If a local workspace is open, the SSH connection opens beside it. The remote status button shows **SSH: host**.
+Click **Local** in the lower-left corner. Select a host under **Recent Machines** or choose **Connect to SSH Host** and enter an OpenSSH alias such as `rpi` or `user@host`. With no history, the connection dialog opens directly.
+
+Leave the path blank to open the SSH host page. **Connected to** confirms the SSH connection. Choose a recent folder or file on the right or select **Open Remote Folder or File**. Cancelling the picker keeps the connection ready. The host page only lists items for this SSH alias. Supply a path in the dialog to open a folder or file directly.
+
+Relative paths start in the remote home directory. The installation checkbox permits first-time setup at `~/.fairedit/faird`. Older managed servers update automatically. Connecting replaces an empty launcher. If a local workspace is open, the SSH connection opens beside it. The remote status button shows **SSH: host**.
 
 In the remote picker, double-click a folder to enter it or select it and choose **Open Folder**. Double-click a regular file to open it. **Ctrl+L** focuses the path field, **Tab** completes a visible match, **Enter** goes to a path and **Alt+Up** goes to the parent. **Show hidden** includes dotfiles. Typing a dot prefix also reveals matching hidden entries. Large folders use pages. A sparse prefix may have no matches on the current page.
 

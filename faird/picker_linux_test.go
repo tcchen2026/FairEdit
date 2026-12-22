@@ -200,3 +200,13 @@ func TestBrowseBeforeAttachment(t *testing.T) {
 		t.Fatal("picker wrote to home")
 	}
 }
+
+func TestHomeOnlyDoesNotReadTheDirectory(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "not-mounted")
+	t.Setenv("HOME", home)
+	var picker remotePicker
+	page, err := picker.list(Args{Path: "~", HomeOnly: true})
+	if err != nil || page["dir"] != home || len(page["entries"].([]entry)) != 0 || picker.cursor != nil {
+		t.Fatal(page, err)
+	}
+}

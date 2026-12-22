@@ -15,6 +15,7 @@ export class RemotePicker {
   private list = byId('picker-list')
   private rows = new VirtualList(this.list, 30, (entry: Entry, i) => this.row(entry, i))
   private id = 0
+  private borrowed = false
   private request = 0
   private timer = 0
   private selected = -1
@@ -52,9 +53,18 @@ export class RemotePicker {
     this.dialog.onkeydown = (e) => this.key(e)
   }
 
-  show(host: string, initial: string, recent: Recent[]) {
+  reserve() {
+    return ++this.id
+  }
+
+  disconnected(id: number) {
+    if (this.valid(id)) this.finish()
+  }
+
+  show(host: string, initial: string, recent: Recent[], bridge?: number) {
     if (this.dialog.open) return Promise.resolve(null)
-    const id = ++this.id
+    const id = bridge ?? this.reserve()
+    this.borrowed = !!bridge
     this.ready = false
     this.path.disabled = true
     this.editing = false
@@ -66,13 +76,14 @@ export class RemotePicker {
     this.places(recent)
     this.dialog.showModal()
     this.loading = true
-    this.render('Connecting to ' + host + '…')
+    this.render(bridge ? 'Loading…' : 'Connecting to ' + host + '…')
     return new Promise<Choice | null>((resolve) => {
       this.resolve = resolve
-      void remotePicker(id, 'start')
+      const ready = bridge ? Promise.resolve() : remotePicker(id, 'start')
+      void ready
         .then(() => {
           if (!this.valid(id)) {
-            void this.close(id)
+            if (!bridge) void this.close(id)
             return
           }
           this.ready = true
@@ -97,7 +108,7 @@ export class RemotePicker {
     this.request++
     this.ready = false
     this.dialog.close()
-    if (!choice) void this.close(this.id)
+    if (!choice && !this.borrowed) void this.close(this.id)
     this.resolve?.(choice)
     this.resolve = undefined
   }

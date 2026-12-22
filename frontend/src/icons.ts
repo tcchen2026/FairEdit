@@ -32,7 +32,7 @@ const paths: Record<string, string> = {
   terminalTabs:
     'M4.5 2h11M3 5h14q1.5 0 1.5 1.5V16q0 1.5-1.5 1.5H3Q1.5 17.5 1.5 16V6.5Q1.5 5 3 5ZM5 8.5l3 2.8-3 2.8M10.5 14h4',
   newTerminal: 'M17.5 10V4h-16v12H10M5 7l3 3-3 3M15.5 12v6M12.5 15h6',
-  remote: 'M3 4l6 6-6 6m14-12-6 6 6 6',
+  remote: 'M2 6h15m-4-4 4 4-4 4M18 14H3m4-4-4 4 4 4',
   side: 'M2 3h16v14H2zM8 3v14',
   panel: 'M2 3h16v14H2zM2 12h16',
   lock: 'M4 9h12v9H4zM6 9V6a4 4 0 1 1 8 0v3M10 12v2',

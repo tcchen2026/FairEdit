@@ -36,6 +36,7 @@ function fileLabel(path: string) {
 }
 
 export class Tabs {
+  private host?: string
   // Use object identity for terminals. A file name can never identify a PTY.
   private pages: Page[] = []
   private active?: Page
@@ -95,6 +96,10 @@ export class Tabs {
     tabs.onwheel = (e) => {
       tabs.scrollLeft += e.deltaY
     }
+    this.draw()
+  }
+  setHost(host: string) {
+    this.host = host
     this.draw()
   }
   color(theme: Theme) {
@@ -797,7 +802,8 @@ export class Tabs {
     const current = this.current
     if (!this.active) {
       const node = element('div', 'tab active')
-      node.append(mark(18), 'Welcome')
+      if (this.host) node.append(icon('remote', 16), element('span', '', 'SSH · ' + this.host))
+      else node.append(mark(18), 'Welcome')
       tabs.append(node)
     }
     const save = byId<HTMLButtonElement>('save')

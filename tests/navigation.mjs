@@ -114,7 +114,11 @@ async function open(remote) {
               scope === 'workspace' ? base + '/workspaces/' + key + '/settings.json' : base + '/settings.json'
             return structuredClone({ ...info, path: readonly ? 'Local User settings' : path, readonly })
           }
-          if (cmd === 'recent_entries') return history
+          if (cmd === 'recent_entries') return { entries: history, machines: remote ? [] : [host, 'dev@lab'] }
+          if (cmd === 'connect_host') {
+            window.dropHost = () => a.events.onmessage({ event: 'disconnected', data: 'Connection closed' })
+            return home
+          }
           if (cmd === 'forget_recent') {
             history = history.filter((r) => a.item && JSON.stringify(r) !== JSON.stringify(a.item))
             return
@@ -149,6 +153,9 @@ async function open(remote) {
               resumed: a.mode === 'reconnect',
               retention: remote ? retention : undefined,
               remote: remote ? host : undefined,
+              serverVersion: remote ? 'v2026.12.21-abcdef' : undefined,
+              clientVersion: 'v2026.12.21-abcdef',
+              serverNewer: false,
             }
           }
           if (cmd === 'transfer') {
@@ -359,6 +366,11 @@ async function open(remote) {
 try {
   await open(false)
   await capture('welcome')
+  await page.keyboard.press('Control+Shift+n')
+  await page.waitForFunction(() => window.calls.some((c) => c.cmd === 'new_window'))
+  await page.click('[data-menu="File"]')
+  await page.locator('#popup').getByText('New Window').click()
+  assert.equal(await page.evaluate(() => window.calls.filter((c) => c.cmd === 'new_window').length), 2)
   const palette = async (query = '') => {
     await page.keyboard.press('Control+Shift+p')
     await page.waitForSelector('#command-query:focus')
@@ -454,13 +466,24 @@ try {
   assert.equal(ssh.host, 'rpi')
   assert.equal(ssh.file, false)
   await page.click('#endpoint')
-  await page.fill('#ssh-host', 'rpi')
+  await page.locator('#popup').getByText('Recent Machines').waitFor()
+  await capture('machines')
+  await page.locator('#popup').getByText('dev@lab').click()
+  const machine = await page.evaluate(() => window.calls.findLast((c) => c.cmd === 'switch_window').args)
+  assert.equal(machine.host, 'dev@lab')
+  assert.equal(machine.path, '')
+  assert.equal(machine.install, false)
+  await page.click('#endpoint')
+  await page.locator('#popup').getByText('Connect to SSH Host…').click()
+  await page.locator('#ssh-recent .recent-machine').filter({ hasText: 'rpi' }).click()
+  assert.equal(await page.inputValue('#ssh-host'), 'rpi')
   await page.waitForSelector('#ssh-recent .recent-row')
   await capture('connect')
   await page.click('#ssh-recent .recent-open')
   assert.equal(await page.inputValue('#ssh-path'), '/home/pi/projects')
   await page.click('#ssh-cancel')
   await page.click('#endpoint')
+  await page.locator('#popup').getByText('Connect to SSH Host…').click()
   await page.fill('#ssh-path', '')
   await page.click('#ssh-connect')
   const browse = await page.evaluate(() => window.calls.findLast((c) => c.cmd === 'switch_window').args)
@@ -901,6 +924,25 @@ try {
     'Three stable LRU slots, Keep Open, dirty and saved states, failed and delayed operations passed',
   )
   await open(true)
+  await page.waitForSelector('#ssh-start[data-state="connected"]')
+  assert.equal(await page.isVisible('#remote-picker'), false)
+  assert.equal(await page.isVisible('#welcome .wordmark'), false)
+  assert.equal(await page.textContent('#tabs .tab'), 'SSH · rpi')
+  assert.equal(await page.textContent('#ssh-state'), 'Connected to')
+  assert.equal(await page.textContent('#ssh-name'), 'rpi')
+  assert.equal(await page.textContent('#workspace-path'), '/home/pi')
+  assert.deepEqual(await page.locator('#recent-start .recent-name').allTextContents(), [
+    'projects',
+    'index.ts',
+    'notes.txt',
+  ])
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c.cmd === 'remote_picker')), false)
+  await capture('ssh-home')
+  await page.evaluate(() => window.dropHost())
+  await page.waitForSelector('#ssh-start[data-state="offline"]')
+  await page.click('#retry-ssh')
+  await page.waitForSelector('#ssh-start[data-state="connected"]')
+  await page.click('#remote-open')
   await page.waitForSelector('#picker-list .pick-row')
   assert.equal(await page.inputValue('#picker-path'), '/home/pi/')
   assert.equal(
@@ -927,8 +969,15 @@ try {
   await capture('picker')
   await page.keyboard.press('Escape')
   await page.waitForSelector('#remote-picker', { state: 'hidden' })
-  await page.getByRole('button', { name: 'Browse…' }).click()
+  assert.equal(await page.textContent('#ssh-state'), 'Connected to')
+  await page.click('#remote-open')
   await page.waitForSelector('#picker-list .pick-row')
+  assert.equal(
+    await page.evaluate(
+      () => window.calls.filter((c) => c.cmd === 'remote_picker' && c.args.action === 'start').length,
+    ),
+    0,
+  )
   assert.equal(await page.evaluate(() => window.calls.filter((c) => c.cmd === 'open_workspace').length), 0)
   await page.click('#picker-next')
   await page.getByText('last.txt', { exact: true }).waitFor()
@@ -947,6 +996,11 @@ try {
   const launch = await page.evaluate(() => window.calls.find((c) => c.cmd === 'open_workspace').args)
   assert.equal(launch.choice.path, '/home/pi/projects')
   assert.ok(launch.choice.picker)
+  assert.equal(
+    launch.choice.picker,
+    await page.evaluate(() => window.calls.findLast((c) => c.cmd === 'connect_host').args.picker),
+  )
+  assert.equal(await page.isVisible('#version-note'), false)
   assert.equal(launch.choice.file, false)
   await page.keyboard.press('Control+o')
   await page.waitForSelector('#picker-list .pick-row')
@@ -1245,10 +1299,13 @@ try {
     sessions,
   )
   await open(true)
-  await page.waitForSelector('#picker-list .pick-row')
-  await page.locator('#picker-list .pick-row').filter({ hasText: 'projects' }).dblclick()
-  await page.waitForFunction(() => document.querySelector('#picker-path').value === '/home/pi/projects/')
-  await page.click('#picker-accept')
+  await page.waitForSelector('#ssh-start[data-state="connected"]')
+  await page.locator('#recent-start .recent-open').filter({ hasText: 'projects' }).first().click()
+  await page.waitForSelector('#tree .treeRow')
+  assert.equal(
+    await page.evaluate(() => window.calls.find((c) => c.cmd === 'open_workspace').args.choice.picker),
+    1,
+  )
   await page.click('#rail-term')
   await activeTerminal().getByText('shell-1 ready').waitFor()
   await page.click('#rail-term', { modifiers: ['Shift'] })

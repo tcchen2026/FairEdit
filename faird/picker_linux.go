@@ -51,6 +51,13 @@ func (p *remotePicker) close() {
 }
 
 func (p *remotePicker) list(a Args) (M, error) {
+	if a.HomeOnly {
+		home, err := remotePath("~")
+		if err != nil {
+			return nil, err
+		}
+		return M{"dir": home, "entries": []entry{}, "cursor": "", "skipped": 0}, nil
+	}
 	if len(a.Query) > 255 || strings.ContainsAny(a.Query, "/\x00") {
 		return nil, errors.New("Invalid file name prefix.")
 	}

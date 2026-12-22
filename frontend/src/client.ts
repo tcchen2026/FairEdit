@@ -18,7 +18,7 @@ export type Selection = { path: string; picker?: number; file: boolean }
 export type RemotePage = Page & { dir: string; file?: string }
 
 export function recentEntries() {
-  return invoke<Recent[]>('recent_entries')
+  return invoke<{ entries: Recent[]; machines: string[] }>('recent_entries')
 }
 export function forgetRecent(item?: Recent) {
   return invoke<void>('forget_recent', { item })
@@ -29,6 +29,13 @@ export function remotePicker<T = void>(
   args: object = {},
 ) {
   return invoke<T>('remote_picker', { picker, action, args })
+}
+export function connectHost(picker: number, lost: (reason: string) => void) {
+  const events = new Channel<Message>()
+  events.onmessage = ({ event, data }) => {
+    if (event === 'disconnected') lost(String(data))
+  }
+  return invoke<string>('connect_host', { picker, events })
 }
 export function connectionInfo() {
   return invoke<Endpoint | null>('connection_info')

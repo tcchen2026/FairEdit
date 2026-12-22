@@ -169,6 +169,12 @@
               <div class="welcome-inner">
                 <div class="start-actions">
                   <div class="wordmark"><span data-mark="60"></span>FairEdit</div>
+                  <div id="ssh-start" hidden>
+                    <div class="ssh-mark"><span data-icon="remote"></span> SSH</div>
+                    <div role="status">
+                      <span id="ssh-state">Connecting to</span> <strong id="ssh-name"></strong>
+                    </div>
+                  </div>
                   <div id="welcome-label" class="tagline">Start editing</div>
                   <div class="workpath" id="workspace-path"></div>
                   <div class="quick">
@@ -176,6 +182,10 @@
                     <button data-open="folder" data-icon="folderOpen">
                       Open Folder…<kbd>Ctrl+Shift+O</kbd>
                     </button>
+                    <button id="remote-open" data-icon="folderOpen" hidden>
+                      Open Remote Folder or File…<kbd>Ctrl+O</kbd>
+                    </button>
+                    <button id="remote-local" data-icon="left" hidden>Return to Local</button>
                     <button id="quick-ssh" data-icon="remote">Connect to SSH Host…</button>
                     <button data-folder id="quick-search" data-icon="search">
                       Search in Folder<kbd>Ctrl+Shift+F</kbd>
@@ -366,7 +376,7 @@
             autocomplete="off"
             autocapitalize="off"
             spellcheck="false"
-            placeholder="Browse from ~ after connecting"
+            placeholder="Leave blank to see recent folders and files"
             maxlength="4096"
           />
           <label class="install"

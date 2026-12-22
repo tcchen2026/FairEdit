@@ -103,6 +103,20 @@ impl Recent {
     }
 }
 
+#[derive(Default, Serialize, Deserialize)]
+pub struct Recents {
+    entries: Vec<Recent>,
+    machines: Vec<String>,
+}
+
+impl Recents {
+    fn connected(&mut self, host: &str) {
+        self.machines.retain(|name| name != host);
+        self.machines.insert(0, host.to_owned());
+        self.machines.truncate(LIMIT);
+    }
+}
+
 #[derive(Clone)]
 pub struct History {
     directory: PathBuf,
@@ -120,7 +134,7 @@ impl History {
             dock: Default::default(),
         };
         #[cfg(target_os = "macos")]
-        history.update_dock(history.load());
+        history.update_dock(history.load().entries);
         history
     }
 
@@ -141,27 +155,55 @@ impl History {
         self.dock.lock().unwrap().clone()
     }
 
-    fn load(&self) -> Vec<Recent> {
+    fn load(&self) -> Recents {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Current(Recents),
+            Paths(Vec<Recent>),
+        }
         let Ok(file) = File::open(self.directory.join("recent.json")) else {
-            return vec![];
+            return Recents::default();
         };
-        let entries: Vec<Recent> =
-            serde_json::from_reader(file.take(MAX_BYTES)).unwrap_or_default();
-        entries
-            .into_iter()
-            .filter(Recent::valid)
-            .take(4 * LIMIT)
-            .collect()
+        let (mut data, legacy) = match serde_json::from_reader(file.take(MAX_BYTES)) {
+            Ok(Stored::Current(data)) => (data, false),
+            Ok(Stored::Paths(entries)) => (
+                Recents {
+                    entries,
+                    machines: vec![],
+                },
+                true,
+            ),
+            Err(_) => return Recents::default(),
+        };
+        data.entries.retain(Recent::valid);
+        data.entries.truncate(4 * LIMIT);
+        if legacy {
+            data.machines = data.entries.iter().filter_map(|r| r.host.clone()).collect();
+        }
+        let mut seen = std::collections::HashSet::new();
+        data.machines.retain(|host| {
+            crate::ssh::Target::new(host.clone(), String::new(), false).is_ok()
+                && seen.insert(host.clone())
+        });
+        data.machines.truncate(LIMIT);
+        data
+    }
+
+    pub fn visible(&self, host: Option<&str>) -> Recents {
+        let mut data = self.load();
+        if host.is_some() {
+            data.entries.retain(|r| r.visible(host));
+            data.machines.clear();
+        }
+        data
     }
 
     pub fn list(&self, host: Option<&str>) -> Vec<Recent> {
-        self.load()
-            .into_iter()
-            .filter(|r| r.visible(host))
-            .collect()
+        self.visible(host).entries
     }
 
-    fn edit(&self, update: impl FnOnce(&mut Vec<Recent>)) -> io::Result<()> {
+    fn edit(&self, update: impl FnOnce(&mut Recents)) -> io::Result<()> {
         let _guard = self.gate.lock().unwrap();
         fs::create_dir_all(&self.directory)?;
         let mut options = OpenOptions::new();
@@ -183,9 +225,9 @@ impl History {
                 Err(e) => return Err(e.into()),
             }
         }
-        let mut entries = self.load();
-        update(&mut entries);
-        let encoded = serde_json::to_vec(&entries)?;
+        let mut data = self.load();
+        update(&mut data);
+        let encoded = serde_json::to_vec(&data)?;
         if encoded.len() as u64 > MAX_BYTES {
             return Err(io::Error::other("History is too large."));
         }
@@ -194,9 +236,13 @@ impl History {
         tmp.persist(self.directory.join("recent.json"))
             .map_err(|e| e.error)?;
         #[cfg(target_os = "macos")]
-        self.update_dock(entries);
+        self.update_dock(data.entries);
         // Explicit unlock also covers a concurrent fork before exec.
         lock.unlock()
+    }
+
+    pub fn connected(&self, host: &str) -> io::Result<()> {
+        self.edit(|data| data.connected(host))
     }
 
     pub fn record(&self, item: Recent) -> io::Result<()> {
@@ -204,7 +250,11 @@ impl History {
             return Ok(());
         }
         // Missing or read-only history must never prevent a workspace from opening.
-        self.edit(|entries| {
+        self.edit(|data| {
+            if let Some(host) = &item.host {
+                data.connected(host);
+            }
+            let entries = &mut data.entries;
             let path = item.full_path();
             let mut count = 0;
             entries.retain(|r| {
@@ -232,7 +282,8 @@ impl History {
                     .strip_prefix(&source)
                     .is_some_and(|tail| tail.starts_with('/'))
         };
-        let _ = self.edit(|entries| {
+        let _ = self.edit(|data| {
+            let entries = &mut data.entries;
             let mut seen = std::collections::HashSet::new();
             entries.retain_mut(|item| {
                 if item.host != workspace.host {
@@ -285,13 +336,45 @@ impl History {
     }
 
     pub fn forget(&self, host: Option<&str>, item: Option<&Recent>) -> io::Result<()> {
-        self.edit(|entries| entries.retain(|r| !r.visible(host) || item.is_some_and(|i| i != r)))
+        self.edit(|data| {
+            data.entries
+                .retain(|r| !r.visible(host) || item.is_some_and(|i| i != r));
+            if item.is_none() {
+                data.machines.retain(|name| host.is_some_and(|h| name != h));
+            }
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machine_history_is_local_bounded_and_independent_of_folder_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let history = History::new(dir.path().into());
+        let old = r#"[{"root":"/path","host":"alias","single":false,"file":null}]"#;
+        fs::write(dir.path().join("recent.json"), old).unwrap();
+        assert_eq!(history.visible(None).machines, ["alias"]);
+        history.connected("user@host").unwrap();
+        history.connected("host").unwrap();
+        history.connected("user@host").unwrap();
+        assert_eq!(
+            history.visible(None).machines,
+            ["user@host", "host", "alias"]
+        );
+        let scoped = history.visible(Some("host"));
+        assert!(scoped.entries.is_empty() && scoped.machines.is_empty());
+        history.forget(Some("host"), None).unwrap();
+        assert_eq!(history.visible(None).machines, ["user@host", "alias"]);
+        for i in 0..LIMIT + 2 {
+            history.connected(&format!("host-{i}")).unwrap();
+        }
+        assert_eq!(history.visible(None).machines.len(), LIMIT);
+        history.forget(None, None).unwrap();
+        assert!(history.visible(None).machines.is_empty());
+    }
 
     #[test]
     fn recent_paths_cannot_change_the_grant() {

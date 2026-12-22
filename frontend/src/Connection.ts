@@ -1,6 +1,7 @@
 import { win } from './window'
 import {
   connectionInfo,
+  connectHost,
   Endpoint,
   listen,
   rpc,
@@ -25,6 +26,7 @@ const durations = new Map([
 export class Connection {
   private picker = new RemotePicker()
   private current?: Workspace
+  private bridge?: number
   private dialog = byId<HTMLDialogElement>('ssh-dialog')
   private button = byId<HTMLButtonElement>('endpoint')
   private endpoint?: Endpoint
@@ -53,6 +55,8 @@ export class Connection {
     action('retry-ssh', () => this.retryNow())
     action('cancel-retry', () => this.pause())
     action('back-local', () => this.local())
+    action('remote-open', () => this.browse())
+    action('remote-local', () => this.local())
     this.dialog.onsubmit = (event) => {
       event.preventDefault()
       this.dialog.close()
@@ -63,8 +67,11 @@ export class Connection {
   get remote() {
     return this.endpoint?.host
   }
+  private get connected() {
+    return this.attached || (!!this.bridge && !this.connecting)
+  }
   get offline() {
-    return !!this.endpoint && !this.attached
+    return !!this.endpoint && !this.connected
   }
 
   async init() {
@@ -72,24 +79,31 @@ export class Connection {
     const endpoint = await connectionInfo()
     this.button.disabled = false
     if (!endpoint) {
-      this.button.removeAttribute('aria-haspopup')
-      this.button.removeAttribute('aria-expanded')
-      this.button.onclick = () => this.dialogOpen()
+      const menu = this.button.onclick
+      this.button.onclick = (event) => {
+        if (this.recent.machines.length && menu) menu.call(this.button, event)
+        else this.dialogOpen()
+      }
       return false
     }
     this.endpoint = endpoint
+    this.recent.setHost(endpoint.host)
+    void this.recent.refresh()
+    byId('welcome').classList.add('remote-home')
+    byId('ssh-start').hidden = false
+    byId('ssh-name').textContent = endpoint.host
+    byId('remote-open').hidden = false
+    byId('remote-local').hidden = false
     byId('endpoint-name').textContent = 'SSH: ' + endpoint.host
     this.button.title = endpoint.host
     byId('quick-ssh').hidden = true
-    byId('empty-folder').hidden = true
-    byId('root-name').textContent = 'SSH'
-    byId('welcome-label').textContent = 'SSH · ' + endpoint.host
+    byId('empty-folder').querySelector('p')!.textContent = 'Open a remote folder to browse its files.'
+    byId('root-name').textContent = endpoint.host
     byId('workspace-name').textContent = 'SSH · ' + endpoint.host
     byId('workspace-path').textContent = label(endpoint.path)
     byId('quick').title = endpoint.host
-    void win.setTitle('SSH · ' + endpoint.host + ' — FairEdit')
     if (endpoint.path) void this.connect()
-    else void this.browse()
+    else void this.home()
     return true
   }
   dialogOpen() {
@@ -114,25 +128,53 @@ export class Connection {
   }
 
   private retryNow() {
-    if (!this.established && !this.endpoint?.path) void this.browse()
+    if (!this.established && !this.endpoint?.path) void this.home()
     else void this.connect()
+  }
+
+  private async home() {
+    if (!this.remote || this.connecting || this.closing || this.bridge) return
+    this.connecting = true
+    const id = this.picker.reserve()
+    this.bridge = id
+    this.status()
+    const failed = (reason: string) => {
+      if (this.bridge !== id || this.closing) return
+      this.bridge = undefined
+      this.connecting = false
+      this.picker.disconnected(id)
+      void this.picker.close(id)
+      this.status(reason)
+    }
+    try {
+      const path = await connectHost(id, failed)
+      if (this.bridge !== id || this.closing) return
+      this.connecting = false
+      byId('workspace-path').textContent = label(path)
+      this.status()
+    } catch (error) {
+      failed(String(error))
+    }
   }
 
   async browse() {
     if (!this.endpoint || this.connecting || this.closing || document.querySelector('dialog[open]')) return
     await this.recent.refresh()
-    if (document.querySelector('dialog[open]') || this.closing) return
+    if (this.connecting || document.querySelector('dialog[open]') || this.closing) return
     const start = this.current?.root ?? '~'
-    const choice = await this.picker.show(this.endpoint.host, start, this.recent.forHost(this.endpoint.host))
-    if (!choice) {
-      if (!this.established) this.status('No folder selected. Browse the remote host or return to local.')
-      return
-    }
-    await this.change(choice)
+    if (!this.established && !this.endpoint.path && !this.bridge) return this.home()
+    const choice = await this.picker.show(
+      this.endpoint.host,
+      start,
+      this.recent.forHost(this.endpoint.host),
+      this.bridge,
+    )
+    if (choice) await this.change(choice)
   }
 
   async change(choice: Choice) {
     const { focus } = choice
+    let picker = choice.picker
     try {
       if (!this.endpoint || this.connecting || this.closing) return
       if (this.attached && this.current) {
@@ -148,9 +190,11 @@ export class Connection {
         }
       }
       if (this.established && !(await this.leave())) return
-      await this.connect(false, { path: choice.path, picker: choice.picker, file: choice.file }, focus)
+      picker ??= this.bridge
+      this.bridge = undefined
+      await this.connect(false, { path: choice.path, picker, file: choice.file }, focus)
     } finally {
-      if (choice.picker) void this.picker.close(choice.picker)
+      if (picker && picker !== this.bridge) void this.picker.close(picker)
     }
   }
 
@@ -205,14 +249,22 @@ export class Connection {
     }
   }
 
+  endpointMenu(): Item[] {
+    const items = this.menu(true)
+    if (!this.endpoint && this.recent.machines.length) {
+      items.push(null, ['Recent Machines', () => {}, '', false])
+      for (const host of this.recent.machines.slice(0, 8))
+        items.push([host, () => this.launchHost({ host, path: '' })])
+    }
+    return items
+  }
+
   menu(withRetention = false): Item[] {
     if (!this.endpoint) return [['Connect to SSH Host…', () => this.dialogOpen()]]
-    const items: Item[] = this.attached
-      ? [
-          ['Disconnect & Keep Session', () => this.detach()],
-          ['Open Remote Folder or File…', () => this.browse()],
-        ]
-      : [['Reconnect', () => this.retryNow(), '', !this.connecting]]
+    const items: Item[] = []
+    if (this.attached) items.push(['Disconnect & Keep Session', () => this.detach()])
+    if (this.connected) items.push(['Open Remote Folder or File…', () => this.browse()])
+    else items.push(['Reconnect', () => this.retryNow(), '', !this.connecting])
     if (this.timer) items.push(['Stop Retrying', () => this.pause()])
     if (this.established && !this.attached)
       items.push(['Start New Session…', () => this.fresh(), '', !this.connecting])
@@ -253,16 +305,24 @@ export class Connection {
   }
   private status(message = '') {
     const host = this.remote!
-    const state = this.attached ? 'connected' : this.connecting ? 'connecting' : 'offline'
+    const state = this.connected ? 'connected' : this.connecting ? 'connecting' : 'offline'
     this.button.dataset.state = state
-    const title = host + ' · ' + (this.attached ? 'Remote connection options' : 'SSH ' + state)
+    const title = host + ' · ' + (this.connected ? 'Remote connection options' : 'SSH ' + state)
     const keep = this.current ? '\nKeep for ' + durations.get(this.retention) + ' after disconnect' : ''
     this.button.title = title + keep + (this.builds ? '\n' + this.builds : '')
     this.button.setAttribute('aria-label', title)
-    byId('connection').hidden = this.attached
+    byId('connection').hidden = this.connected || (this.connecting && !this.established)
+    byId('ssh-state').textContent = this.connected
+      ? 'Connected to'
+      : this.connecting
+        ? 'Connecting to'
+        : 'Disconnected from'
+    byId('ssh-start').dataset.state = state
+    if (!this.established) void win.setTitle(byId('ssh-state').textContent + ' ' + host + ' — FairEdit')
+    byId<HTMLButtonElement>('remote-open').disabled = this.connecting && !this.attached
+    byId('remote-local').hidden = this.established || state === 'offline'
     byId('link-message').textContent = byId('link-message').title = label(message)
     byId('retry-ssh').hidden = this.connecting
-    byId('retry-ssh').textContent = !this.established && !this.endpoint?.path ? 'Browse…' : 'Reconnect'
     byId('cancel-retry').hidden = !this.timer
   }
 
@@ -358,6 +418,7 @@ export class Connection {
   async end() {
     this.closing = true
     clearTimeout(this.timer)
+    if (this.bridge) void this.picker.close(this.bridge)
     if (this.attached) {
       await Promise.race([rpc('endSession').catch(() => {}), new Promise((r) => setTimeout(r, 1500))])
     }

@@ -18,6 +18,16 @@ export function remoteChoice(item: Recent) {
 
 export class Recents {
   private entries: Recent[] = []
+  private scope?: string
+  machines: string[] = []
+
+  setHost(host: string) {
+    this.scope = host
+    this.machines = []
+    this.entries = this.forHost(host)
+    this.renderStart()
+  }
+
   private dialog = byId<HTMLDialogElement>('recent-dialog')
   private filter = byId<HTMLInputElement>('recent-filter')
   private host = byId<HTMLInputElement>('ssh-host')
@@ -56,9 +66,10 @@ export class Recents {
   async refresh() {
     const id = ++this.revision
     try {
-      const entries = await recentEntries()
+      const { entries, machines } = await recentEntries()
       if (id !== this.revision) return
-      this.entries = entries
+      this.machines = this.scope ? [] : machines
+      this.entries = this.scope ? entries.filter((entry) => entry.host === this.scope) : entries
       this.renderStart()
       this.suggestions()
       if (this.dialog.open) this.renderDialog()
@@ -85,7 +96,7 @@ export class Recents {
     const detail = element('span', 'recent-detail')
     detail.append(element('span', 'recent-name', label(name)), element('span', 'recent-path', label(path)))
     btn.append(item.file ? fileIcon(item.file) : icon('folder', 17), detail)
-    if (item.host) {
+    if (item.host && !this.scope) {
       const host = element('span', 'host-badge')
       host.append(icon('remote', 12), document.createTextNode(item.host))
       btn.append(host)
@@ -131,9 +142,15 @@ export class Recents {
 
   private renderStart() {
     const view = byId('recent-start')
-    view.hidden = this.entries.length === 0
+    view.hidden = !this.scope && this.entries.length === 0
     view.parentElement?.classList.toggle('with-recent', !view.hidden)
     this.sections(view, this.entries, 3)
+    if (this.scope && !this.entries.length) {
+      view.append(
+        element('div', 'recent-heading', 'Recent'),
+        element('p', 'remote-empty', 'No recent folders or files on this host.'),
+      )
+    }
   }
   private renderDialog() {
     const view = byId('recent-items')
@@ -147,13 +164,16 @@ export class Recents {
     if (index >= 0) (view.querySelectorAll<HTMLButtonElement>('.recent-open')[index] || this.filter).focus()
     if (!matches.length)
       view.append(element('p', 'recent-none', query ? 'No matching items' : 'No recent files or folders'))
-    byId<HTMLButtonElement>('clear-recent').disabled = !this.entries.length
+    byId<HTMLButtonElement>('clear-recent').disabled = !this.entries.length && !this.machines.length
   }
   private suggestions() {
     const view = byId('ssh-recent')
     const host = this.host.value.trim()
     const matches = this.entries.filter((e) => e.host && e.host === host && !e.file).slice(0, 3)
-    view.hidden = !matches.length
+    const hosts = this.machines.filter(
+      (name) => name !== host && name.toLowerCase().includes(host.toLowerCase()),
+    )
+    view.hidden = !matches.length && !hosts.length
     view.replaceChildren()
     if (matches.length) view.append(element('div', 'recent-heading', 'Recent folders'))
     for (const item of matches) {
@@ -165,6 +185,20 @@ export class Recents {
       row.querySelector('button')!.type = 'button'
       view.append(row)
     }
+    if (hosts.length) view.append(element('div', 'recent-heading', 'Recent Machines'))
+    for (const name of hosts) {
+      const btn = element('button', 'recent-machine')
+      btn.type = 'button'
+      btn.append(icon('remote', 15), element('span', '', name))
+      btn.onclick = () => {
+        this.host.value = name
+        const path = byId<HTMLInputElement>('ssh-path')
+        path.value = ''
+        this.suggestions()
+        path.focus()
+      }
+      view.append(btn)
+    }
   }
   forHost(host: string) {
     return this.entries.filter((item) => item.host === host)
@@ -173,7 +207,7 @@ export class Recents {
     if (
       (await promptUser(
         'Clear recent history?',
-        'This removes links to files and folders. Your files stay on disk.',
+        'This removes recent files, folders and SSH history from this list. Your files stay on disk.',
         'Clear History',
       )) !== null
     )

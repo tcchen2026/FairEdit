@@ -260,6 +260,7 @@ header .layout {
   box-shadow: 0 5px 22px var(--shadow);
   border-radius: 7px;
   min-width: 185px;
+  max-width: min(520px, 95vw);
   max-height: 85vh;
   overflow: auto;
   width: max-content;
@@ -270,6 +271,8 @@ header .layout {
   border-top: 1px solid color-mix(in srgb, var(--dim) 25%, transparent);
 }
 .popup button {
+  overflow: hidden;
+  white-space: nowrap;
   width: 100%;
   display: flex;
   height: 27px;

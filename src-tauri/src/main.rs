@@ -42,7 +42,7 @@ struct Desktop {
     close_request: Mutex<Option<Channel<()>>>,
     startup: Mutex<Startup>,
     expected_local: Option<Recent>,
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     profile: Option<tempfile::TempDir>,
     backend: Mutex<Option<Active>>,
     focus: Option<String>,
@@ -111,6 +111,8 @@ impl Desktop {
         let place = Recent::workspace(info, self.host());
         if !place.single {
             let _ = history.record(place.clone());
+        } else if let Some(host) = self.host() {
+            let _ = history.connected(host);
         }
         let previous = self.backend.lock().unwrap().replace(Active {
             connection: backend,
@@ -132,8 +134,8 @@ impl Desktop {
 async fn recent_entries(
     desktop: Caller,
     history: State<'_, History>,
-) -> Result<Vec<Recent>, String> {
-    Ok(history.list(desktop.host()))
+) -> Result<recent::Recents, String> {
+    Ok(history.visible(desktop.host()))
 }
 
 #[tauri::command]
@@ -145,6 +147,22 @@ async fn forget_recent(
     history
         .forget(desktop.host(), item.as_ref())
         .map_err(|_| "Cannot update recent items.".into())
+}
+
+#[tauri::command]
+async fn connect_host(
+    desktop: Caller,
+    history: State<'_, History>,
+    picker: u64,
+    events: Channel<Value>,
+) -> Reply {
+    let remote = desktop.remote.as_ref().ok_or("No SSH host.")?;
+    if desktop.backend.lock().unwrap().is_some() {
+        return Err("A workspace is already open.".into());
+    }
+    let home = remote.home(picker, events).await?;
+    let _ = history.connected(&remote.target.host);
+    Ok(home)
 }
 
 #[tauri::command]
@@ -569,7 +587,7 @@ impl Desktop {
             return Err("Select a remote folder or file.".into());
         }
         Ok(Desktop {
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             profile: Some(
                 tempfile::Builder::new()
                     .prefix("fairedit-ssh-")
@@ -665,6 +683,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             open_workspace,
             remote_picker,
+            connect_host,
             settings::settings,
             transfer::transfer,
             transfer::cancel_transfer,
