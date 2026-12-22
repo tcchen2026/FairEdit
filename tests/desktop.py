@@ -78,7 +78,7 @@ def test(temp):
             key("Return")
             title_starts_with(name)
 
-        def pick(path):
+        def select_path(path):
             folder = path.is_dir()
             title = "Open Folder" if folder else "Open File"
             key("ctrl+shift+o" if folder else "ctrl+o")
@@ -93,7 +93,13 @@ def test(temp):
             key("ctrl+a")
             type_text(str(path) + ("/" if folder else ""))
             time.sleep(0.4)
+            if folder:
+                key("Delete")  # Remove GTK's selected child-directory completion.
             key("Return")
+            wait_for(lambda: not xdo("search", "--onlyvisible", "--name", f"^{title}$"), "picker close")
+
+        def pick(path):
+            select_path(path)
             title_starts_with(path.name)
             xdo("windowfocus", window)
 
@@ -132,8 +138,57 @@ def test(temp):
         key("ctrl+shift+n")
         blank = wait_for(second_window, "new window in the original process")
         assert xdo("getwindowname", blank) == "FairEdit"
-        click(blank, 1329, 18)
-        wait_for(lambda: windows() == {window}, "close only the new window")
+        xdo("windowfocus", blank)
+        key("ctrl+r")
+        time.sleep(.2)
+        key("Return")
+        wait_for(lambda: windows() == {window}, "reuse the recent folder and close the launcher")
+        title_starts_with("created.txt")
+        xdo("windowfocus", window)
+
+        # A dirty window must get the picker before any close confirmation.
+        # Reopening the same folder (including an alias) leaves the tab alone.
+        alias = temp / "alias"
+        alias.symlink_to(project, target_is_directory=True)
+        select_path(alias)
+        time.sleep(.25)
+        title_starts_with("created.txt")
+        xdo("windowfocus", window)
+        key("ctrl+shift+n")
+        blank = wait_for(second_window, "another new window")
+        xdo("windowfocus", blank)
+        key("ctrl+r")
+        time.sleep(.2)
+        type_text("source.ts")
+        key("Return")
+        wait_for(lambda: windows() == {window}, "reuse a recent file's folder")
+        title_starts_with("source.ts")
+        xdo("windowfocus", window)
+        quick_open("created.txt")
+
+        child = project / "child"
+        child.mkdir()
+        subprocess.run([str(BIN), str(child)], timeout=12, check=True)
+        second = wait_for(second_window, "independent child folder")
+        wait_for(lambda: xdo("getwindowname", second).startswith("child"), "child folder title")
+        subprocess.run([str(BIN), str(project)], timeout=12, check=True)
+        assert windows() == {window, second}
+        xdo("windowfocus", window)
+        select_path(child)
+        time.sleep(.25)
+        assert windows() == {window, second}
+        title_starts_with("created.txt")
+        assert xdo("getwindowname", second).startswith("child")
+        click(second, 1329, 18)
+        wait_for(lambda: windows() == {window}, "close only the child window")
+        xdo("windowfocus", window)
+        select_path(child)
+        time.sleep(.3)
+        key("Escape")
+        time.sleep(.15)
+        title_starts_with("created.txt")
+        print("Folder reuse, symlink, recent file routing and cancelled replacement kept the dirty tab")
+
         subprocess.run([str(BIN), "notes.txt"], cwd=project, timeout=12, check=True)
         second = wait_for(second_window, "forwarded launch in the original process")
         wait_for(lambda: xdo("getwindowname", second).startswith("notes.txt"), "relative launch path")

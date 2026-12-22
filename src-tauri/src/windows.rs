@@ -1,9 +1,10 @@
 //! Each webview has exactly one authority. Window labels are allocated by
 //! native code and never reused, even after a failed or cancelled open.
-use crate::{browser, Desktop};
+use crate::{browser, Desktop, Startup};
 use std::{
     collections::HashMap,
     ops::Deref,
+    path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -55,9 +56,56 @@ fn permission(kind: PermissionKind) -> PermissionResponse {
     }
 }
 
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum Notice {
+    Close,
+    OpenFile { root: String, file: String },
+}
+
+struct Entry {
+    desktop: Arc<Desktop>,
+    // A disconnected SSH window still owns its folder. A single-file grant
+    // never owns the containing directory.
+    folder: Option<String>,
+}
+
+type Live = HashMap<String, Entry>;
+
+// Remote paths always use Linux separators, including on Windows clients.
+// Unknown paths (such as ~/src) need the host to resolve them first.
+fn remote_parts(path: &str) -> impl Iterator<Item = &str> {
+    path.split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+}
+
+fn same_folder(host: Option<&str>, folder: &str, root: &str) -> bool {
+    match host {
+        Some(_) => root.starts_with('/') && remote_parts(folder).eq(remote_parts(root)),
+        None => Path::new(folder) == Path::new(root),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct Owner {
+    label: String,
+    root: String,
+}
+
+fn owner(live: &Live, host: Option<&str>, root: &str) -> Option<Owner> {
+    live.iter().find_map(|(label, entry)| {
+        let folder = entry.folder.as_deref()?;
+        let same = entry.desktop.host() == host && same_folder(host, folder, root);
+        same.then(|| Owner {
+            label: label.clone(),
+            root: folder.to_owned(),
+        })
+    })
+}
+
 pub struct Windows {
     next: AtomicU64,
-    live: Mutex<HashMap<String, Arc<Desktop>>>,
+    live: Mutex<Live>,
     #[cfg(any(windows, target_os = "linux"))]
     profiles: tempfile::TempDir,
 }
@@ -95,17 +143,39 @@ impl Windows {
             ));
         }
         let label = format!("workspace-{}", self.next.fetch_add(1, Ordering::Relaxed));
-        live.insert(label.clone(), Arc::new(desktop));
+        live.insert(
+            label.clone(),
+            Entry {
+                desktop: Arc::new(desktop),
+                folder: None,
+            },
+        );
         Ok(label)
     }
 
     pub fn get(&self, label: &str) -> Option<Arc<Desktop>> {
-        self.live.lock().unwrap().get(label).cloned()
+        self.live
+            .lock()
+            .unwrap()
+            .get(label)
+            .map(|entry| entry.desktop.clone())
+    }
+
+    // Resolve the authority from the calling window. Check and change
+    // ownership in one critical section, with no system or WebView calls.
+    fn claim(&self, label: &str, folder: Option<&str>) -> Result<Option<Owner>, String> {
+        let mut live = self.live.lock().unwrap();
+        let host = live.get(label).ok_or("Window closed.")?.desktop.host();
+        if let Some(other) = folder.and_then(|root| owner(&live, host, root)) {
+            return Ok(Some(other));
+        }
+        live.get_mut(label).unwrap().folder = folder.map(str::to_owned);
+        Ok(None)
     }
 
     fn remove(&self, label: &str) {
         let mut live = self.live.lock().unwrap();
-        let Some(desktop) = live.remove(label) else {
+        let Some(Entry { desktop, .. }) = live.remove(label) else {
             return;
         };
         #[cfg(any(windows, target_os = "linux"))]
@@ -118,6 +188,74 @@ impl Windows {
         // while the main thread is removing the native window.
         tauri::async_runtime::spawn_blocking(move || desktop.close());
     }
+}
+
+// All destinations come from the native registry, never a WebView label.
+fn focus(app: &AppHandle, owner: Owner, file: Option<&str>) -> Result<(), String> {
+    let gone = "The other window closed. Open the folder again.";
+    let window = app.get_webview_window(&owner.label).ok_or(gone)?;
+    #[cfg(target_os = "linux")]
+    {
+        // GTK's present also restores iconified windows. Tao's set_focus
+        // ignores a minimized window until the deiconify event arrives.
+        use gtk::prelude::*;
+        let target = window.clone();
+        window
+            .run_on_main_thread(move || {
+                if let Ok(gtk) = target.gtk_window() {
+                    gtk.present();
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if window.is_minimized().map_err(|e| e.to_string())? {
+            window.unminimize().map_err(|e| e.to_string())?;
+        }
+        window
+            .show()
+            .and_then(|_| window.set_focus())
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(file) = file {
+        let desktop = app.state::<Windows>().get(&owner.label).ok_or(gone)?;
+        let channel = desktop.notices.lock().unwrap().clone().ok_or(gone)?;
+        channel
+            .send(Notice::OpenFile {
+                root: owner.root,
+                file: file.into(),
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn focus_existing(
+    app: &AppHandle,
+    host: Option<&str>,
+    root: &str,
+    file: Option<&str>,
+) -> Result<bool, String> {
+    let target = owner(&app.state::<Windows>().live.lock().unwrap(), host, root);
+    if let Some(target) = target {
+        focus(app, target, file)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+pub fn claim(
+    window: &WebviewWindow,
+    folder: Option<&str>,
+    file: Option<&str>,
+) -> Result<bool, String> {
+    let other = window.state::<Windows>().claim(window.label(), folder)?;
+    if let Some(target) = other {
+        focus(window.app_handle(), target, file)?;
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -159,6 +297,26 @@ impl<'a> CommandArg<'a, tauri::Wry> for Caller {
 }
 
 pub fn open(app: &AppHandle, desktop: Desktop) -> Result<(), String> {
+    // Most launches use an already canonical path. Avoid building a WebView
+    // (or probing SSH) even when the user is at the window limit.
+    if let Some(remote) = &desktop.remote {
+        if remote.expected_file != Some(true)
+            && focus_existing(
+                app,
+                desktop.host(),
+                &remote.target.path,
+                desktop.focus.as_deref(),
+            )?
+        {
+            return Ok(());
+        }
+    } else if let Startup::Open(path) = &*desktop.startup.lock().unwrap() {
+        if let Some(root) = path.to_str() {
+            if focus_existing(app, None, root, None)? {
+                return Ok(());
+            }
+        }
+    }
     let windows = app.state::<Windows>();
     let mut config = app.config().app.windows[0].clone();
     config.url = tauri::WebviewUrl::CustomProtocol(browser::BLANK.parse().unwrap());
@@ -193,9 +351,9 @@ pub fn on_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
             if let Some(desktop) = windows.get(window.label()) {
-                if let Some(close) = desktop.close_request.lock().unwrap().as_ref() {
+                if let Some(channel) = desktop.notices.lock().unwrap().as_ref() {
                     api.prevent_close();
-                    let _ = close.send(());
+                    let _ = channel.send(Notice::Close);
                 }
             }
         }
@@ -213,9 +371,9 @@ pub async fn new_window(window: WebviewWindow) -> Result<(), String> {
 pub async fn window_ready(
     desktop: Caller,
     window: WebviewWindow,
-    close: Channel<()>,
+    notices: Channel<Notice>,
 ) -> Result<(), String> {
-    *desktop.close_request.lock().unwrap() = Some(close);
+    *desktop.notices.lock().unwrap() = Some(notices);
     window.show().map_err(|e| e.to_string())?;
     let _ = window.set_focus();
     Ok(())
@@ -311,6 +469,101 @@ mod tests {
         first.cleanup();
         assert!(!root.exists());
         assert!(second.profiles.path().is_dir());
+    }
+
+    #[test]
+    fn ssh_folders_use_linux_paths_even_on_windows() {
+        let host = Some("host");
+        assert!(same_folder(host, "/work/app", "/work//app/./"));
+        assert!(!same_folder(host, "/work/app", "/work/App"));
+        assert!(!same_folder(host, "/work/app", r"/work\app"));
+        assert!(!same_folder(host, "/work/app", "work/app"));
+        assert!(!same_folder(host, "/", ""));
+    }
+
+    #[test]
+    fn folders_are_exact_and_scoped_to_the_native_endpoint() {
+        let windows = Windows::new().unwrap();
+        let local = windows.insert(Desktop::default()).unwrap();
+        let child = windows.insert(Desktop::default()).unwrap();
+        let ssh = |host: &str| {
+            windows
+                .insert(Desktop::ssh(host.into(), "".into(), false, None, None).unwrap())
+                .unwrap()
+        };
+        let first = ssh("host");
+        let second = ssh("host");
+        let other = ssh("other");
+
+        for label in [&local, &first, &other] {
+            assert_eq!(windows.claim(label, Some("/work")).unwrap(), None);
+        }
+        assert_eq!(windows.claim(&child, Some("/work/sub")).unwrap(), None);
+        assert_eq!(
+            windows.claim(&child, Some("/work")).unwrap(),
+            Some(Owner {
+                label: local.clone(),
+                root: "/work".into()
+            })
+        );
+        assert_eq!(
+            windows.claim(&second, Some("/work/./")).unwrap(),
+            Some(Owner {
+                label: first.clone(),
+                root: "/work".into()
+            })
+        );
+        // A redirect keeps both claims, even without a connected transport.
+        assert_eq!(
+            windows.claim(&local, Some("/work/sub")).unwrap(),
+            Some(Owner {
+                label: child.clone(),
+                root: "/work/sub".into()
+            })
+        );
+        assert_eq!(
+            windows.claim(&first, Some("/work")).unwrap(),
+            Some(Owner {
+                label: first.clone(),
+                root: "/work".into()
+            })
+        );
+        windows.remove(&first);
+        assert!(windows.claim(&first, Some("/work")).is_err());
+        assert_eq!(windows.claim(&second, Some("/work")).unwrap(), None);
+        // Replacing a folder with a file releases only the folder grant.
+        assert_eq!(windows.claim(&local, None).unwrap(), None);
+        assert_eq!(windows.claim(&child, Some("/work")).unwrap(), None);
+        assert_eq!(windows.claim(&local, Some("/work/sub")).unwrap(), None);
+    }
+
+    #[test]
+    fn concurrent_opens_choose_one_window() {
+        let windows = Windows::new().unwrap();
+        let labels: Vec<_> = (0..8)
+            .map(|_| windows.insert(Desktop::default()).unwrap())
+            .collect();
+        let start = std::sync::Barrier::new(labels.len());
+        let results = std::thread::scope(|scope| {
+            let jobs: Vec<_> = labels
+                .iter()
+                .map(|label| {
+                    scope.spawn(|| {
+                        start.wait();
+                        windows.claim(label, Some("/shared")).unwrap()
+                    })
+                })
+                .collect();
+            jobs.into_iter()
+                .map(|job| job.join().unwrap())
+                .collect::<Vec<_>>()
+        });
+        let winner = results.iter().position(Option::is_none).unwrap();
+        assert_eq!(results.iter().flatten().count(), labels.len() - 1);
+        assert!(results
+            .iter()
+            .flatten()
+            .all(|owner| owner.label == labels[winner]));
     }
 
     #[test]

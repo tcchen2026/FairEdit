@@ -22,7 +22,7 @@ use backend::{Backend, Reply};
 use gtk::prelude::*;
 use instance::Launch;
 use recent::{History, Recent};
-use remote::{Remote, Selection};
+use remote::{Attachment, Remote, Selection};
 use serde_json::{json, Value};
 use ssh::Target;
 use std::{
@@ -40,13 +40,13 @@ use tokio::sync::oneshot;
 struct Desktop {
     remote: Option<Remote>,
     switching: AtomicBool,
-    close_request: Mutex<Option<Channel<()>>>,
+    notices: Mutex<Option<Channel<windows::Notice>>>,
     startup: Mutex<Startup>,
     expected_local: Option<Recent>,
     backend: Mutex<Option<Active>>,
+    opening: tokio::sync::Mutex<Option<Opening>>,
     focus: Option<String>,
     transfers: transfer::Transfers,
-    folder: Mutex<Option<PathBuf>>,
 }
 
 // Finder may supply the first document before the webview asks for its
@@ -72,6 +72,27 @@ impl Startup {
 struct Active {
     connection: Arc<Backend>,
     place: Recent,
+    attachment: Option<Arc<Attachment>>,
+}
+
+// A replacement is prepared without disturbing the active grant. Only its
+// generation goes to the WebView while the close check is pending.
+struct Opening {
+    next: Active,
+    info: Value,
+    focus: Option<String>,
+}
+
+impl Active {
+    fn retire(self) {
+        if self.attachment.is_some() && !self.connection.closed() {
+            self.connection.route(Channel::new(|_| Ok(())));
+            tauri::async_runtime::spawn(async move {
+                let _ = self.connection.call("endSession", json!({})).await;
+                self.connection.stop();
+            });
+        }
+    }
 }
 
 impl Desktop {
@@ -86,6 +107,9 @@ impl Desktop {
         self.transfers.cancel();
         if let Some(remote) = &self.remote {
             remote.cancel_picker();
+        }
+        if let Some(opening) = self.opening.blocking_lock().take() {
+            opening.next.retire();
         }
         let active = self.backend.lock().unwrap().take();
         // Local sidecars shut down on EOF and clean up their own PTYs.
@@ -107,25 +131,16 @@ impl Desktop {
             .ok_or_else(|| "Workspace changed".into())
     }
 
-    fn activate(&self, backend: Arc<Backend>, info: &Value, history: &History) {
-        let place = Recent::workspace(info, self.host());
+    fn activate(&self, next: Active, history: &History) {
+        let place = next.place.clone();
+        let previous = self.backend.lock().unwrap().replace(next);
+        if let Some(old) = previous {
+            old.retire();
+        }
         if !place.single {
-            let _ = history.record(place.clone());
+            let _ = history.record(place);
         } else if let Some(host) = self.host() {
             let _ = history.connected(host);
-        }
-        let previous = self.backend.lock().unwrap().replace(Active {
-            connection: backend,
-            place,
-        });
-        if let Some(old) = previous.filter(|_| self.remote.is_some()) {
-            if !old.connection.closed() {
-                old.connection.route(Channel::new(|_| Ok(())));
-                tauri::async_runtime::spawn(async move {
-                    let _ = old.connection.call("endSession", json!({})).await;
-                    old.connection.stop();
-                });
-            }
         }
     }
 }
@@ -292,6 +307,86 @@ pub fn background_command(path: impl AsRef<std::ffi::OsStr>) -> Command {
     Command::new(path)
 }
 
+impl Desktop {
+    async fn select_local(
+        &self,
+        window: &WebviewWindow,
+        mode: &str,
+        recent: Option<Recent>,
+        history: &History,
+        current: Option<&Recent>,
+    ) -> Result<(Option<PathBuf>, Option<Recent>), String> {
+        Ok(match mode {
+            "startup" => (
+                self.startup.lock().unwrap().take(),
+                self.expected_local.clone(),
+            ),
+            "recent" => {
+                let item = recent
+                    .filter(|r| r.host.is_none() && history.list(None).contains(r))
+                    .ok_or("This item is no longer in recent history.")?;
+                (Some(item.local_path()), Some(item))
+            }
+            "folder" | "file" => {
+                let initial = current
+                    .map(|r| r.local_path())
+                    .or_else(|| std::env::current_dir().ok());
+                let kind = if mode == "folder" {
+                    Pick::Folder
+                } else {
+                    Pick::File
+                };
+                (pick(window.clone(), kind, initial).await?, None)
+            }
+            _ => return Err("Unknown workspace mode".into()),
+        })
+    }
+}
+
+impl Opening {
+    fn folder(&self) -> Option<&str> {
+        (!self.next.place.single).then_some(&self.next.place.root)
+    }
+
+    fn commit(self, window: &WebviewWindow, desktop: &Desktop, history: &History) -> Reply {
+        if self.next.connection.closed() {
+            return Err("Connection closed while opening the workspace.".into());
+        }
+        // The picker, connection and confirmation can all take time. Check
+        // ownership again at publication, including after a close prompt.
+        let claim = windows::claim(window, self.folder(), self.focus.as_deref());
+        match claim {
+            Ok(true) => {
+                desktop.activate(self.next, history);
+                Ok(self.info)
+            }
+            result => {
+                self.next.retire();
+                result.map(|_| json!({"focused":true}))
+            }
+        }
+    }
+}
+
+#[tauri::command]
+async fn finish_workspace(
+    desktop: Caller,
+    window: WebviewWindow,
+    history: State<'_, History>,
+    pending: u64,
+    accept: bool,
+) -> Reply {
+    let mut slot = desktop.opening.try_lock().map_err(|_| "Workspace busy.")?;
+    let opening = slot
+        .take_if(|o| o.next.connection.generation == pending)
+        .ok_or("This selection has expired.")?;
+    if !accept {
+        opening.next.retire();
+        return Ok(Value::Null);
+    }
+    opening.commit(&window, &desktop, &history)
+}
+
 #[tauri::command]
 async fn open_workspace(
     mode: String,
@@ -302,85 +397,113 @@ async fn open_workspace(
     window: WebviewWindow,
     desktop: Caller,
 ) -> Reply {
-    if let Some(remote) = &desktop.remote {
-        if mode != "choose"
-            && desktop
-                .backend
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|b| !b.connection.closed())
-        {
+    let mut slot = desktop.opening.try_lock().map_err(|_| "Workspace busy.")?;
+    if slot.is_some() || desktop.switching.load(Ordering::Acquire) {
+        return Err("A workspace change is already in progress.".into());
+    }
+    let previous = desktop.backend.lock().unwrap().clone();
+    let app = window.app_handle();
+    let restoring = desktop.remote.is_some() && mode != "choose" && previous.is_some();
+    let (connection, info, attachment, focus) = if let Some(remote) = &desktop.remote {
+        if restoring && previous.as_ref().is_some_and(|b| !b.connection.closed()) {
             return Err("Already connected.".into());
         }
-        let (backend, info) = remote.connect(events, &mode, choice).await?;
-        desktop.activate(backend, &info, &history);
-        return Ok(info);
-    }
-    let path = match mode.as_str() {
-        "startup" => desktop.startup.lock().unwrap().take(),
-        "recent" => {
-            let item = recent
-                .as_ref()
-                .filter(|r| r.host.is_none() && history.list(None).contains(r))
-                .ok_or("This item is no longer in recent history.")?;
-            Some(item.local_path())
-        }
-        "folder" | "file" => {
-            let initial = desktop
-                .folder
-                .lock()
-                .unwrap()
-                .clone()
-                .or_else(|| std::env::current_dir().ok());
-            pick(
-                window.clone(),
-                if mode == "folder" {
-                    Pick::Folder
-                } else {
-                    Pick::File
-                },
-                initial,
+        let (path, file, focus) = if mode == "choose" {
+            let selected = choice.as_ref().ok_or("Choose a remote path.")?;
+            if selected.path.len() > 4096 || selected.path.chars().any(char::is_control) {
+                return Err("Invalid remote workspace path.".into());
+            }
+            (&selected.path, selected.file, selected.focus.clone())
+        } else {
+            (
+                &remote.target.path,
+                remote.expected_file == Some(true),
+                desktop.focus.clone(),
             )
-            .await?
+        };
+        if focus
+            .as_deref()
+            .is_some_and(|p| file || !protocol::relative(p))
+        {
+            return Err("Invalid remote file.".into());
         }
-        _ => return Err("Unknown workspace mode".into()),
-    };
-    let Some(path) = path else {
-        return Ok(Value::Null);
-    };
-    // An explicit file selection inside the open folder becomes another tab.
-    // Keep independent grants in separate windows, including single-file grants.
-    if mode == "file" && desktop.backend.lock().unwrap().is_some() {
-        if let Some(root) = desktop.folder.lock().unwrap().as_ref() {
-            if let Ok(relative) = path.strip_prefix(root) {
-                let name = relative.to_str().ok_or("Invalid file name.")?;
-                #[cfg(windows)]
-                let name = name.replace('\\', "/");
-                return Ok(json!({"open":name}));
+        if !restoring
+            && !file
+            && windows::focus_existing(app, desktop.host(), path, focus.as_deref())?
+        {
+            return Ok(json!({"focused":true}));
+        }
+        let ticket = previous.as_ref().and_then(|b| b.attachment.as_deref());
+        let (connection, info, attachment) = remote.connect(events, &mode, choice, ticket).await?;
+        (connection, info, Some(Arc::new(attachment)), focus)
+    } else {
+        let current = previous.as_ref().map(|b| &b.place).filter(|r| !r.single);
+        let (path, expected) = desktop
+            .select_local(&window, &mode, recent, &history, current)
+            .await?;
+        let Some(path) = path else {
+            return Ok(Value::Null);
+        };
+        // An explicit file selection inside the open folder becomes another tab.
+        // Other file grants remain independent of their parent directories.
+        if mode == "file" && previous.is_some() {
+            if let Some(root) = current {
+                if let Ok(relative) = path.strip_prefix(&root.root) {
+                    let name = relative.to_str().ok_or("Invalid file name.")?;
+                    #[cfg(windows)]
+                    let name = name.replace('\\', "/");
+                    return Ok(json!({"open":name}));
+                }
+            }
+            windows::open(app, Desktop::local(path))?;
+            return Ok(Value::Null);
+        }
+        let focus = expected
+            .as_ref()
+            .filter(|r| !r.single)
+            .and_then(|r| r.file.clone());
+        if mode != "file" && !expected.as_ref().is_some_and(|r| r.single) {
+            if let Some(root) = path.to_str() {
+                if windows::focus_existing(app, None, root, focus.as_deref())? {
+                    return Ok(json!({"focused":true}));
+                }
             }
         }
-        windows::open(window.app_handle(), Desktop::local(path))?;
-        return Ok(Value::Null);
-    }
-    let backend = Backend::local(path, events)?;
-    let mut info = backend.call("info", json!({})).await?;
-    let expected = match mode.as_str() {
-        "startup" => desktop.expected_local.as_ref(),
-        "recent" => recent.as_ref(),
-        _ => None,
+        let connection = Backend::local(path, events)?;
+        let mut info = connection.call("info", json!({})).await?;
+        if let Some(expected) = expected {
+            expected.verify_local(&info)?;
+        }
+        info["session"] = connection.generation.into();
+        (connection, info, None, focus)
     };
-    if let Some(expected) = expected {
-        expected.verify_local(&info)?;
-    }
-    info["session"] = backend.generation.into();
-    *desktop.folder.lock().unwrap() = if info["only"] == "" {
-        info["root"].as_str().map(PathBuf::from)
-    } else {
-        None
+
+    let place = Recent::workspace(&info, desktop.host());
+    let next = Active {
+        connection,
+        place,
+        attachment,
     };
-    desktop.activate(backend, &info, &history);
-    Ok(info)
+    if restoring {
+        // A verified resume or fresh session keeps the same grant and owner.
+        desktop.activate(next, &history);
+        return Ok(info);
+    }
+    let opening = Opening { next, info, focus };
+    if previous.is_some() {
+        if let Some(root) = opening.folder() {
+            let result =
+                windows::focus_existing(app, desktop.host(), root, opening.focus.as_deref());
+            if !matches!(result, Ok(false)) {
+                opening.next.retire();
+                return result.map(|_| json!({"focused":true}));
+            }
+        }
+        let id = opening.next.connection.generation;
+        *slot = Some(opening);
+        return Ok(json!({"pending":id}));
+    }
+    opening.commit(&window, &desktop, &history)
 }
 
 // Forward a menu gesture to the focused WebKit view. Neither the native
@@ -506,6 +629,10 @@ async fn switch_window(
     file: Option<bool>,
     install: bool,
 ) -> Result<bool, String> {
+    let opening = desktop.opening.try_lock().map_err(|_| "Workspace busy.")?;
+    if opening.is_some() {
+        return Err("A workspace change is already in progress.".into());
+    }
     let next = match (&desktop.remote, host, path) {
         (None, Some(host), Some(path)) => Desktop::ssh(host, path, install, file, focus)?,
         (Some(_), None, None) if !install && focus.is_none() && file.is_none() => {
@@ -682,6 +809,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             open_workspace,
+            finish_workspace,
             remote_picker,
             connect_host,
             settings::settings,

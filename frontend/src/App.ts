@@ -39,6 +39,7 @@ export class App {
   private panel: Panel = 'Explorer'
   private folder = false
   private workspace?: Workspace
+  private requestedFile?: { root: string; file: string }
   private recent = new Recents((entry) => this.openRecent(entry))
   private picking = false
   private side = byId('side')
@@ -225,7 +226,7 @@ export class App {
       report('Wait for the current file operation to finish.')
       return false
     }
-    if (this.picking || document.querySelector('dialog[open]')) return false
+    if (document.querySelector('dialog[open]')) return false
     if (this.tabs.saving) {
       report('Wait for saving to finish.')
       return false
@@ -244,9 +245,14 @@ export class App {
     return (await promptUser('Close workspace?', body, 'Close workspace')) !== null
   }
   async quit() {
-    if (!(await this.leave())) return win.keep()
+    if (this.picking || !(await this.leave())) return win.keep()
     await this.connection.end()
     await win.destroy()
+  }
+  revealFile(root: string, file: string) {
+    if (this.workspace?.root === root && !this.workspace.only && !this.connection.offline)
+      void this.tabs.open(file)
+    else this.requestedFile = { root, file }
   }
   private async openRecent(item: Recent) {
     const ws = this.workspace
@@ -258,7 +264,6 @@ export class App {
       (!ws.only || ws.only === item.file)
     ) {
       if (item.file) void this.tabs.open(item.file)
-      else this.showPanel('Explorer')
       return
     }
     if (item.host) {
@@ -271,11 +276,15 @@ export class App {
   }
   private async pick(mode: 'file' | 'folder' | 'startup' | 'recent', recent?: Recent) {
     if (this.connection.remote) return this.connection.browse()
-    if (this.picking || ((mode === 'folder' || mode === 'recent') && !(await this.leave()))) return
+    if (this.picking) return
     this.picking = true
     try {
-      const next = await selectWorkspace(mode, { recent })
+      const next = await selectWorkspace(mode, { recent }, () => this.leave())
       if (!next) return
+      if ('focused' in next) {
+        if (!this.workspace) await win.destroy()
+        return
+      }
       if ('open' in next) {
         void this.tabs.open(next.open)
         return
@@ -293,6 +302,9 @@ export class App {
     this.workspace = next
     this.settings.reset(next, restoring)
     void this.recent.refresh()
+    const requested = this.requestedFile
+    this.requestedFile = undefined
+    if (requested?.root === next.root && !next.only) queueMicrotask(() => this.tabs.open(requested.file))
     if (restoring) {
       this.explorer.reconnect(next)
       this.git.reset(this.folder)

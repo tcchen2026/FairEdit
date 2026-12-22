@@ -22,5 +22,8 @@ try {
   report(error)
 } finally {
   // Do not expose a blank window whose status button cannot receive input yet.
-  void win.ready(() => (app ? app.quit() : win.destroy()))
+  void win.ready(
+    () => (app ? app.quit() : win.destroy()),
+    (root, file) => app?.revealFile(root, file),
+  )
 }

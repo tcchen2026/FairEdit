@@ -5,7 +5,6 @@ import { FolderPages } from './pages'
 import { remoteChoice, remoteJoin } from './Recent'
 import { VirtualList } from './VirtualList'
 
-export type Choice = Selection & { focus?: string }
 const button = (id: string) => byId<HTMLButtonElement>('picker-' + id)
 
 export class RemotePicker {
@@ -25,7 +24,7 @@ export class RemotePicker {
   private loading = false
   private ready = false
   private pages = new FolderPages()
-  private resolve?: (choice: Choice | null) => void
+  private resolve?: (choice: Selection | null) => void
 
   constructor() {
     for (const id of ['picker-cancel', 'picker-close']) action(id, () => this.finish())
@@ -77,7 +76,7 @@ export class RemotePicker {
     this.dialog.showModal()
     this.loading = true
     this.render(bridge ? 'Loading…' : 'Connecting to ' + host + '…')
-    return new Promise<Choice | null>((resolve) => {
+    return new Promise<Selection | null>((resolve) => {
       this.resolve = resolve
       const ready = bridge ? Promise.resolve() : remotePicker(id, 'start')
       void ready
@@ -102,7 +101,7 @@ export class RemotePicker {
   }
 
   // A native dialog's close event is queued and can arrive after a quick reopen.
-  private finish(choice: Choice | null = null) {
+  private finish(choice: Selection | null = null) {
     if (!this.dialog.open) return
     clearTimeout(this.timer)
     this.request++

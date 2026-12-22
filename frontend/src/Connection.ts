@@ -12,7 +12,7 @@ import {
 } from './client'
 import { action, byId, label, promptUser, report } from './dom'
 import type { Item } from './Menu'
-import { RemotePicker, type Choice } from './RemotePicker'
+import { RemotePicker } from './RemotePicker'
 import type { Recents } from './Recent'
 
 const durations = new Map([
@@ -172,27 +172,31 @@ export class Connection {
     if (choice) await this.change(choice)
   }
 
-  async change(choice: Choice) {
+  async change(choice: Selection) {
     const { focus } = choice
     let picker = choice.picker
     try {
       if (!this.endpoint || this.connecting || this.closing) return
-      if (this.attached && this.current) {
+      if (this.current) {
         const { root, only } = this.current
         const prefix = root.replace(/\/$/, '') + '/'
-        if (choice.file && choice.path.startsWith(prefix) && (!only || choice.path === prefix + only)) {
+        if (
+          this.attached &&
+          choice.file &&
+          choice.path.startsWith(prefix) &&
+          (!only || choice.path === prefix + only)
+        ) {
           this.openFile(choice.path.slice(prefix.length))
           return
         }
-        if (!choice.file && !only && choice.path === root) {
+        if (!choice.file && !only && choice.path === root && (!focus || this.attached)) {
           if (focus) this.openFile(focus)
           return
         }
       }
-      if (this.established && !(await this.leave())) return
       picker ??= this.bridge
       this.bridge = undefined
-      await this.connect(false, { path: choice.path, picker, file: choice.file }, focus)
+      await this.connect(false, { ...choice, picker })
     } finally {
       if (picker && picker !== this.bridge) void this.picker.close(picker)
     }
@@ -326,21 +330,31 @@ export class Connection {
     byId('cancel-retry').hidden = !this.timer
   }
 
-  private async connect(fresh = false, choice?: Selection, focus?: string) {
+  private async connect(fresh = false, choice?: Selection) {
     if (!this.remote || (this.attached && !choice) || this.connecting || this.closing) return
-    clearTimeout(this.timer)
-    this.timer = 0
+    const replacing = this.established && !!choice
     this.connecting = true
-    this.manual = false
-    this.status((this.established && !fresh ? 'Reconnecting to ' : 'Connecting to ') + this.remote + '…')
+    if (!replacing) {
+      clearTimeout(this.timer)
+      this.timer = 0
+      this.manual = false
+      this.status((this.established && !fresh ? 'Reconnecting to ' : 'Connecting to ') + this.remote + '…')
+    }
     try {
       const mode = choice ? 'choose' : fresh ? 'fresh' : this.established ? 'reconnect' : 'startup'
-      const ws = await selectWorkspace(mode, { choice })
-      if (!ws || !('session' in ws) || !ws.remote) throw new Error('SSH session unavailable.')
+      const ws = await selectWorkspace(mode, { choice }, this.leave)
+      if (!ws || 'focused' in ws) {
+        if (ws && !this.established) await win.destroy()
+        return
+      }
+      if (!('session' in ws) || !ws.remote) throw new Error('SSH session unavailable.')
+      clearTimeout(this.timer)
+      this.timer = 0
+      this.manual = false
       this.attached = true
       this.attempts = 0
       const restoring = this.established && !choice
-      if (!this.established && !choice) focus = this.endpoint?.focus
+      const focus = choice ? choice.focus : !this.established ? this.endpoint?.focus : undefined
       this.current = ws
       this.established = true
       this.showVersions(ws)
@@ -349,7 +363,7 @@ export class Connection {
       if (focus && !ws.only) this.openFile(focus)
     } catch (e) {
       this.connecting = false
-      if (this.attached) report(e)
+      if (this.attached || replacing) report(e)
       else this.retry(String(e))
     } finally {
       this.connecting = false
@@ -367,7 +381,13 @@ export class Connection {
       !reason.includes('Invalid remote') &&
       performance.now() + delay * 1000 < this.deadline
     ) {
-      this.timer = window.setTimeout(() => this.connect(), delay * 1000)
+      // A picker decision may still be pending when the retry comes due.
+      // Cancelling it or focusing another window keeps this session's retry.
+      const attempt = () => {
+        if (this.connecting) this.timer = window.setTimeout(attempt, 1000)
+        else void this.connect()
+      }
+      this.timer = window.setTimeout(attempt, delay * 1000)
       reason += ' · Retrying in ' + delay + 's'
     }
     this.status(reason)

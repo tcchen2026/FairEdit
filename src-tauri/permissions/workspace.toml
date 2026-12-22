@@ -2,7 +2,7 @@
 identifier = "workspace-commands"
 description = "Allow the bundled workspace UI to use its own native commands."
 commands.allow = [
-  "open_workspace", "connect_host", "remote_picker", "switch_window",
+  "open_workspace", "finish_workspace", "connect_host", "remote_picker", "switch_window",
   "recent_entries", "forget_recent", "connection_info", "settings",
   "request", "transfer", "cancel_transfer", "paste",
   "new_window", "window_ready", "window_action",

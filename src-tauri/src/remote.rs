@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 
 #[derive(serde::Deserialize)]
-struct Attachment {
+pub(crate) struct Attachment {
     protocol: u32,
     #[serde(rename = "serverVersion")]
     server_version: String,
@@ -75,6 +75,7 @@ pub struct Selection {
     pub path: String,
     pub picker: Option<u64>,
     pub file: bool,
+    pub focus: Option<String>,
 }
 
 #[derive(Default)]
@@ -96,8 +97,7 @@ impl Drop for Picker {
 pub struct Remote {
     picker: Mutex<Picker>,
     pub target: Target,
-    expected_file: Option<bool>,
-    session: tokio::sync::Mutex<Option<Attachment>>,
+    pub expected_file: Option<bool>,
     updating: tokio::sync::Mutex<()>,
 }
 
@@ -106,7 +106,6 @@ impl Remote {
         Self {
             target,
             expected_file,
-            session: Default::default(),
             updating: Default::default(),
             picker: Default::default(),
         }
@@ -213,20 +212,17 @@ impl Remote {
         events: Channel<Value>,
         mode: &str,
         choice: Option<Selection>,
-    ) -> Result<(Arc<Backend>, Value), String> {
-        let mut session = self
-            .session
-            .try_lock()
-            .map_err(|_| "Connection in progress.")?;
+        previous: Option<&Attachment>,
+    ) -> Result<(Arc<Backend>, Value, Attachment), String> {
         let changing = mode == "choose";
         let resume = match mode {
-            "startup" | "reconnect" => session.is_some(),
+            "startup" | "reconnect" => previous.is_some(),
             "fresh" | "choose" => false,
             _ => return Err("Local file access is unavailable in an SSH window.".into()),
         };
         let expected_file = if changing {
             choice.as_ref().map(|s| s.file)
-        } else if let Some(old) = session.as_ref() {
+        } else if let Some(old) = previous {
             Some(!old.only.is_empty())
         } else {
             self.expected_file
@@ -248,7 +244,7 @@ impl Remote {
                 *picker = Picker::default();
             }
             choice.path
-        } else if let Some(old) = session.as_ref() {
+        } else if let Some(old) = previous {
             if old.only.is_empty() {
                 old.root.clone()
             } else {
@@ -272,7 +268,7 @@ impl Remote {
             .map_err(|_| "Could not start SSH.")??;
             Backend::new(child, events, true)
         };
-        let args = match session.as_ref().filter(|_| resume) {
+        let args = match previous.filter(|_| resume) {
             Some(s) => json!({"protocol":1,"sessionID":s.id,"ticket":s.ticket}),
             None => {
                 let kind = expected_file.map(|is_file| if is_file { "file" } else { "folder" });
@@ -280,7 +276,7 @@ impl Remote {
             }
         };
         let message = backend.call("attach", args).await?;
-        let info = Attachment::parse(message, session.as_ref().filter(|_| !changing), resume)?;
+        let info = Attachment::parse(message, previous.filter(|_| !changing), resume)?;
         if expected_file.is_some_and(|file| file == info.only.is_empty()) {
             let _ = backend.call("endSession", json!({})).await;
             return Err("The selected path changed type. Select it again.".into());
@@ -289,9 +285,12 @@ impl Remote {
             return Err("Connection closed during SSH startup.".into());
         }
         let data = info.public(&self.target.host, backend.generation, resume);
-        *session = Some(info);
+        // The server's idle timeout also applies while a user is deciding
+        // whether to close the old workspace.
         backend.monitor();
-        Ok((backend, data))
+        // The current window keeps its original ticket until this candidate
+        // owns the folder and the user has agreed to leave the old workspace.
+        Ok((backend, data, info))
     }
 }
 

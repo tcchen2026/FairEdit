@@ -14,7 +14,7 @@ export type Workspace = {
 }
 export type Endpoint = { host: string; path: string; focus?: string; file?: boolean }
 export type Recent = { host: string | null; root: string; file: string | null; single: boolean }
-export type Selection = { path: string; picker?: number; file: boolean }
+export type Selection = { path: string; picker?: number; file: boolean; focus?: string }
 export type RemotePage = Page & { dir: string; file?: string }
 
 export function recentEntries() {
@@ -116,9 +116,12 @@ export function listen<T>(event: string, fn: (data: T) => void) {
   messages.addEventListener(event, cb)
   return () => messages.removeEventListener(event, cb)
 }
+type OpenResult = Workspace | { open: string } | { focused: true } | null
+
 export async function selectWorkspace(
   mode: 'file' | 'folder' | 'startup' | 'reconnect' | 'fresh' | 'recent' | 'choose',
-  options: { recent?: Recent; choice?: Selection } = {},
+  options: { recent?: Recent; choice?: Selection },
+  leave: () => Promise<boolean>,
 ) {
   const events = new Channel<Message>()
   let generation: number | undefined
@@ -129,12 +132,29 @@ export async function selectWorkspace(
     if (lost) offline = true
     messages.dispatchEvent(new CustomEvent(event, { detail: data }))
   }
-  const ws = await invoke<Workspace | { open: string } | null>('open_workspace', { mode, events, ...options })
+  let ws = await invoke<OpenResult | { pending: number }>('open_workspace', { mode, events, ...options })
+  if (ws && 'pending' in ws) {
+    const { pending } = ws
+    const accept = await leave().catch((error) => {
+      void invoke('finish_workspace', { pending, accept: false })
+      throw error
+    })
+    // Block edits only for the final handoff, after the picker, connection
+    // and close checks have completed.
+    if (accept) document.body.inert = true
+    try {
+      ws = await invoke<OpenResult>('finish_workspace', { pending, accept })
+    } finally {
+      if (accept) document.body.inert = false
+    }
+  }
   if (ws && 'session' in ws) {
-    if (lost) throw new Error('Connection closed during startup.')
     offline = false
     generation = ws.session
     active = generation
+    // An SSH transport can disconnect after native activation but before its
+    // reply arrives. Let the caller install this workspace before suspending it.
+    if (lost) setTimeout(() => events.onmessage({ event: 'disconnected', data: 'Connection closed' }), 0)
   }
   return ws
 }

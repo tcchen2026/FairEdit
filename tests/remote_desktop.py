@@ -105,12 +105,13 @@ def check_protocol(bridge, path):
         print("Remote single-file grant and workspace path with spaces passed", flush=True)
 
 
-def ssh_pid(pid):
+def ssh_pid(pid, exclude=None):
     for path in Path(f"/proc/{pid}/task").glob("*/children"):
         try:
             for child in path.read_text().split():
                 cmd = Path(f"/proc/{child}/cmdline").read_bytes().split(b"\x00")
-                if cmd[0] == b"/usr/bin/ssh" and cmd[-2] == b'exec "$HOME/.fairedit/faird" --bridge':
+                if (int(child) != exclude and cmd[0] == b"/usr/bin/ssh"
+                        and cmd[-2] == b'exec "$HOME/.fairedit/faird" --bridge'):
                     return int(child)
         except FileNotFoundError:
             pass
@@ -147,6 +148,25 @@ def test_app(host, path, bridge, temp):
         quick("edit.txt")
         key("ctrl+End")
         type_text("Unsaved SSH text")
+        time.sleep(.2)
+        original = ssh_pid(app.pid)
+        assert original
+        subprocess.run([str(BIN), "--ssh", host, path + "/", "--goto", "README.md"], timeout=12, check=True)
+        wait_for(lambda: title().startswith("README.md"), "recent file in the original SSH window")
+        assert ssh_pid(app.pid) == original
+        subprocess.run([str(BIN), "--ssh", host, path, "--goto", "edit.txt"], timeout=12, check=True)
+        wait_for(lambda: title().startswith("edit.txt"), "dirty SSH tab")
+        xdo("windowfocus", window)
+        # Start a different grant, decline replacement, then verify the
+        # original ticket below by resuming its three PTYs and dirty tab.
+        key("ctrl+shift+o")
+        wait_for(lambda: ssh_pid(app.pid, original), "disposable picker connection")
+        time.sleep(.7)
+        key("Down", "ctrl+Return")  # The only visible directory is gallery.
+        time.sleep(.6)
+        key("Escape")
+        wait_for(lambda: ssh_pid(app.pid, original) is None, "discarded SSH candidate to close")
+        assert title().startswith("edit.txt") and ssh_pid(app.pid) == original
         key("ctrl+j")
         time.sleep(.9)
         with attached(bridge, path) as (monitor, _):
@@ -241,6 +261,15 @@ def test_host_page(host, temp):
         key("Return")
         wait_for(lambda: "[SSH: " + host + "]" in xdo("getwindowname", remote), "recent SSH folder")
         assert ssh_pid(local.pid) == transport
+        subprocess.run([str(BIN), "--ssh", host], cwd=temp, timeout=12, check=True)
+        launcher = wait_for(lambda: named("Connected to " + host), "another SSH host page", 25)
+        xdo("windowfocus", launcher)
+        key("ctrl+r")
+        time.sleep(.25)
+        key("Return")
+        wait_for(lambda: set(xdo("search", "--onlyvisible", "--class", "^Fairedit$").splitlines())
+                 == {first, remote}, "duplicate SSH launcher to close")
+        assert ssh_pid(local.pid) == transport
         click(remote, 1329, 18)
         wait_for(lambda: ssh_pid(local.pid) is None, "SSH child cleanup")
         assert named(temp.name) == first
@@ -298,7 +327,9 @@ def test_status_button(host, path, temp):
         time.sleep(.4)
         press_menu(remote, "Return")
         wait_for(lambda: ssh_pid(pid) is None, "explicit detach")
+        subprocess.run([str(BIN), "--ssh", host, path + "/./", "--folder"], timeout=12, check=True)
         time.sleep(1.5)
+        assert window_with_title(lambda name: "[SSH: " + host + "]" in name) == remote
         assert ssh_pid(pid) is None, "manual disconnect retried automatically"
         press_menu(remote, "Return")
         wait_for(lambda: ssh_pid(pid) not in (None, first_bridge), "manual reconnect")

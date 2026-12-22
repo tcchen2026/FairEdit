@@ -138,8 +138,15 @@ async function open(remote) {
               skipped: 0,
             }
           }
+          if (cmd === 'finish_workspace') {
+            if (a.pending !== window.pending) throw new Error('Unexpected workspace selection.')
+            window.pending = undefined
+            return a.accept ? { focused: true } : null
+          }
           if (cmd === 'open_workspace') {
             if (a.mode === 'startup' && !remote) return null
+            if (window.folderResult === 'existing') return { focused: true }
+            if (window.folderResult === 'new') return { pending: (window.pending = ++serial) }
             if (a.mode !== 'reconnect') retention = 1800
             window.emit = (event, data) => a.events.onmessage({ event, data })
             const selected = a.choice?.path || a.recent?.root || workspace
@@ -1388,6 +1395,39 @@ try {
   await page.keyboard.press('Escape')
   console.log('Verified SSH session durations, failed changes, resume and fresh defaults')
   console.log('Restored every terminal independently and discarded input while offline')
+  await open(false)
+  await page.locator('#recent-start .recent-open').filter({ hasText: 'README.md' }).click()
+  await activeFile('README.md')
+  await page.keyboard.type('unsaved')
+  await tabState('README.md', '●')
+  await page.evaluate(() => (window.folderResult = 'existing'))
+  await page.keyboard.press('Control+Shift+o')
+  await page.waitForFunction(() => window.calls.some((c) => c.args.mode === 'folder'))
+  assert.equal(await page.isVisible('#dialog'), false)
+  await page.evaluate(() => (window.folderResult = 'new'))
+  for (const accept of [false, true]) {
+    await page.keyboard.press('Control+Shift+o')
+    await page.getByText('Close workspace?', { exact: true }).waitFor()
+    const pending = await page.evaluate(() => window.pending)
+    assert.ok(pending)
+    await page.click(accept ? '#prompt-confirm' : '#prompt-cancel')
+    await page.waitForFunction(() => !window.pending && !document.body.inert)
+    assert.deepEqual(
+      await page.evaluate(() => window.calls.findLast((c) => c.cmd === 'finish_workspace').args),
+      { pending, accept },
+    )
+    // Another window can claim the folder while confirmation is open.
+    await activeFile('README.md')
+    await tabState('README.md', '●')
+  }
+  assert.equal(await page.evaluate(() => window.calls.some((c) => c.args.action === 'destroy')), false)
+  await page.keyboard.press('Control+s')
+  await tabState('README.md', 'W')
+  assert.match(
+    await page.evaluate(() => window.calls.findLast((c) => c.args.op === 'save').args.args.text),
+    /unsaved/,
+  )
+  console.log('Checked ownership before prompting and retained edits on cancellation and redirection')
   assert.deepEqual(errors, [])
   console.log('Settings, recent items, SSH browsing, file operations and transfer controls passed')
 } catch (error) {

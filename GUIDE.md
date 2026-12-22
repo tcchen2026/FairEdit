@@ -28,7 +28,11 @@ From a built checkout on Linux or macOS, run one of these commands.
 
 With no argument the welcome screen offers **Open File**, **Open Folder**, **Connect to SSH Host** and recent items. A single-file window can edit the selected file. Open a folder to browse its contents, search, inspect Git status and history, and run a shell. Selecting another file inside the folder opens a tab. Picking a local file outside the folder opens a separate window.
 
-Choose **File → New Window** or press **Ctrl+Shift+N** (**Cmd+Shift+N** on macOS) to work in another folder or on another machine. Windows share one FairEdit desktop process per operating system account. Each keeps its own tabs, terminals, SSH session and transfer. Opening another file from the system file manager or launching FairEdit again creates another window. Up to 32 windows can be open at once.
+Choose **File → New Window** or press **Ctrl+Shift+N** (**Cmd+Shift+N** on macOS) to open an empty window. Up to 32 windows share one FairEdit desktop process per operating system account. Each keeps its own tabs, terminals, SSH session and transfer.
+
+**Opening a folder again brings its window to the front.** An empty launcher closes after the switch. A window with a workspace stays open with its edits and terminals intact. Selecting a recent file from that folder also selects its tab. FairEdit asks about unsaved edits and running terminals only after you choose a different workspace that would replace the current one.
+
+You can open a folder and its subfolder side by side. Single-file windows are independent. Local folders and folders on each SSH alias are separate. A disconnected SSH window keeps its folder until you close the window or change workspaces. Returning to it respects a paused connection.
 
 On macOS, right-click the running FairEdit icon in the Dock to choose **New Window** or **Recent Folders**. The latter offers up to ten local and SSH folders. Closing the last window keeps the Dock menu available. Click the icon to reopen an empty window. **Quit** checks each window for unsaved edits and running terminals.
 
