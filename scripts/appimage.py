@@ -9,7 +9,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
 VERSION = "20251108"
-# Pin the official release files independently of the download and the CI cache.
+# Pin the official release files independently of the download.
 RUNTIMES = {
     "x86_64": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
     "aarch64": "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444",
@@ -26,20 +26,19 @@ def architecture(program):
     raise ValueError(f"Expected an x86-64 or ARM64 Linux executable at {program}")
 
 
+def verify_runtime(machine, data):
+    if sha256(data).hexdigest() != RUNTIMES[machine]:
+        raise ValueError(f"Unexpected SHA-256 for AppImage runtime-{machine} {VERSION}")
+
+
 def runtime_bytes(machine, work):
-    digest = RUNTIMES[machine]
-    runtime = OUT / f"runtime-{machine}-{VERSION}"
-    if runtime.is_file():
-        cached = runtime.read_bytes()
-        if sha256(cached).hexdigest() == digest:
-            return cached
     url = f"https://github.com/AppImage/type2-runtime/releases/download/{VERSION}/runtime-{machine}"
     download = work / "runtime"
-    subprocess.run(["curl", "-fsSL", "--retry", "3", "--max-time", "120", "-o", download, url], check=True)
+    subprocess.run(["curl", "-fsSL", "--retry", "3", "--retry-all-errors",
+                    "--connect-timeout", "15", "--max-time", "120",
+                    "--max-filesize", "2097152", "-o", download, url], check=True)
     data = download.read_bytes()
-    if sha256(data).hexdigest() != digest:
-        raise ValueError(f"Unexpected SHA-256 for AppImage runtime-{machine} {VERSION}")
-    download.replace(runtime)
+    verify_runtime(machine, data)
     return data
 
 
@@ -73,8 +72,9 @@ def build(work):
         file.write(runtime)
         shutil.copyfileobj(src, file)
     with bundle.open("rb") as file:
-        if sha256(file.read(len(runtime))).hexdigest() != RUNTIMES[machine] or file.read(4) != b"hsqs":
-            raise ValueError(f"Invalid embedded runtime or SquashFS in {bundle.name}")
+        verify_runtime(machine, file.read(len(runtime)))
+        if file.read(4) != b"hsqs":
+            raise ValueError(f"Missing SquashFS in {bundle.name}")
     bundle.chmod(0o755)
     (OUT / "release").mkdir(exist_ok=True)
     bundle.replace(OUT / "release" / bundle.name)

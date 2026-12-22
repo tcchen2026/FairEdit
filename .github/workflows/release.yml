@@ -59,11 +59,6 @@ jobs:
         with:
           path: ~/fairedit-tools/llvm-mingw-*.tar.xz
           key: llvm-mingw-${{ runner.os }}-${{ runner.arch }}-${{ env.LLVM_MINGW_VERSION }}-${{ env.LLVM_MINGW_SHA256 }}
-      - name: Cache AppImage runtimes
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: out/runtime-*
-          key: appimage-${{ hashFiles('scripts/appimage.py') }}
       - name: Select the monthly Ubuntu SDK
         id: sdk
         run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"

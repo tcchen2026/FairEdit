@@ -20,7 +20,7 @@ Each desktop verifies the common payload manifest, archive, entry offsets, ELF h
 
 The workflow caches Cargo downloads and compiled dependencies by runner OS, CPU, Rust version, Cargo manifests and lockfile. When dependencies change, Cargo can reuse compatible crates from the same platform and Rust version. The Mac job saves the cache after both targets build, before signing, so a packaging or notarization failure leaves the compiled dependencies available for a retry.
 
-The workflow also caches Go modules and builds, the pnpm store and Mac packaging wheels. The LLVM-MinGW cache key includes its version and pinned digest. The AppImage runtime cache has a separate key. The two Ubuntu sysroots refresh monthly or when the Linux build script changes. Shared inputs come from the same run. Signing credentials and finished packages stay outside the cache.
+The workflow also caches Go modules and builds, the pnpm store and Mac packaging wheels. The LLVM-MinGW cache key includes its version and pinned digest. The two Ubuntu sysroots refresh monthly or when the Linux build script changes. Shared inputs come from the same run. Signing credentials and finished packages stay outside the cache.
 
 ## macOS credentials
 
@@ -46,7 +46,7 @@ The [Linux release build](../scripts/linux.sh) targets Ubuntu 22.04 on both x86-
 
 For a native development build, run `./scripts/package.sh` after `./build.sh --release`. The packager reads the ELF headers, checks both executables against the payload version and selects the corresponding runtime. A native build can require a newer glibc than the release packages.
 
-Each AppImage starts with a prebuilt [type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) followed by a SquashFS image. The [packager](../scripts/appimage.py) pins a SHA-256 digest per architecture. It checks both cached and downloaded bytes, then verifies the embedded runtime again before making the AppImage executable. When updating the pins, compare the release digests and verify both detached signatures against the [upstream signing key](https://github.com/AppImage/type2-runtime/blob/20251108/signing-pubkey.asc). The current signing fingerprint is `570C77ACEA40C0F1B758902CBF96CCA56490F695`.
+Each AppImage starts with a prebuilt [type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108) followed by a SquashFS image. The [packager](../scripts/appimage.py) downloads the runtime into a temporary directory on every build. It checks the pinned SHA-256 digest for the target architecture after download and again inside the finished image before making it executable. When updating the pins, compare the release digests and verify both detached signatures against the [upstream signing key](https://github.com/AppImage/type2-runtime/blob/20251108/signing-pubkey.asc). The current signing fingerprint is `570C77ACEA40C0F1B758902CBF96CCA56490F695`.
 
 The AppImage uses the host's GTK 3 and WebKitGTK 4.1 libraries. On a machine without FUSE, run `./FairEdit-Linux-x86_64.AppImage --appimage-extract-and-run` and append any file, folder or SSH arguments.
 
