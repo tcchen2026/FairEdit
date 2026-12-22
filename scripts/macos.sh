@@ -50,21 +50,35 @@ if [[ ${FAIREDIT_SIGN:-false} == true ]]; then
 
     umask 077
     pass=$(openssl rand -hex 32)
+    previous=$(security list-keychains -d user)
     security create-keychain -p "$pass" "$keychain"
     security set-keychain-settings -lut 7200 "$keychain"
     security unlock-keychain -p "$pass" "$keychain"
     printf '%s' "$MACOS_DEVELOPER_ID_P12" | base64 --decode > "$work/cert.p12"
     security import "$work/cert.p12" -k "$keychain" -P "$MACOS_DEVELOPER_ID_PASSWORD" -T /usr/bin/codesign
+    unset MACOS_DEVELOPER_ID_P12 MACOS_DEVELOPER_ID_PASSWORD
+    rm -f "$work/cert.p12"
     security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
-    identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application:/ {print $2}')
+    identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application: / {print $2}')
     if [[ ! $identity =~ ^[[:xdigit:]]{40}$ ]]; then
-        echo "The signing certificate is not a valid Developer ID Application identity." >&2
+        echo "Expected one valid Developer ID Application identity in the P12." >&2
+        exit 1
+    fi
+    # Let codesign resolve the certificate chain through the user search list.
+    # Deleting the temporary keychain on exit removes its entry.
+    search=("$keychain")
+    while IFS='"' read -r _ path _; do
+        if [[ -n $path ]]; then search+=("$path"); fi
+    done <<< "$previous"
+    security list-keychains -d user -s "${search[@]}"
+    if ! security find-identity -v -p codesigning | grep -F " $identity " >/dev/null; then
+        echo "The imported Developer ID is missing from the user keychain search list." >&2
         exit 1
     fi
     printf '%s\n' "$ASC_KEY_P8" > "$work/notary.p8"
-    unset MACOS_DEVELOPER_ID_P12 MACOS_DEVELOPER_ID_PASSWORD ASC_KEY_P8 pass
+    unset ASC_KEY_P8 pass
     umask 022
-    sign+=(--keychain "$keychain" --options runtime --timestamp)
+    sign+=(--options runtime --timestamp)
 fi
 codesign "${sign[@]}" --sign "$identity" "$app/Contents/MacOS/faird"
 codesign "${sign[@]}" --sign "$identity" "$app"
@@ -88,7 +102,7 @@ cmp out/payload/faird-linux.xz "$volume/FairEdit.app/Contents/Resources/faird-li
 hdiutil detach "$volume"
 mounted=false
 if [[ $identity != - ]]; then
-    codesign --force --keychain "$keychain" --timestamp --sign "$identity" "$dmg"
+    codesign --force --timestamp --sign "$identity" "$dmg"
     codesign --verify --strict "$dmg"
     auth=(--key "$work/notary.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
     if ! xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 45m --output-format json > "$work/notary.json" ||
