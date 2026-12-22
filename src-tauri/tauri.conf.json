@@ -9,16 +9,30 @@
       "create": false,
       "title": "FairEdit", "width": 1350, "height": 850,
       "minWidth": 740, "minHeight": 460, "center": true,
-      "decorations": false, "dragDropEnabled": false,
+      "decorations": false, "dragDropEnabled": false, "useHttpsScheme": true,
       "backgroundColor": "#000000", "visible": false
     }],
     "security": {
       "capabilities": [{
         "identifier": "workspace",
-        "windows": ["workspace-*"],
-        "permissions": []
+        "webviews": ["workspace-*"],
+        "permissions": ["workspace-commands"]
       }],
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; script-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'"
+      "csp": {
+        "default-src": "'none'",
+        "script-src": "'self'",
+        "script-src-attr": "'none'",
+        "worker-src": "'self'",
+        "connect-src": "ipc: https://ipc.localhost",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self'",
+        "img-src": "'self' data:",
+        "base-uri": "'none'",
+        "object-src": "'none'",
+        "frame-src": "'none'",
+        "frame-ancestors": "'none'",
+        "form-action": "'none'"
+      }
     }
   },
   "bundle": {

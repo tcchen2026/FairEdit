@@ -6,7 +6,7 @@
   "type": "module",
   "packageManager": "pnpm@11.7.0",
   "scripts": {
-    "build:ui": "tsc --noEmit && vite build frontend --outDir ../dist --emptyOutDir",
+    "build:ui": "tsc --noEmit && vite build frontend --outDir ../dist --emptyOutDir && node scripts/check-ui.mjs",
     "build": "./build.sh",
     "start": "./out/fairedit",
     "test:navigation": "node tests/navigation.mjs",

@@ -10,11 +10,49 @@ use std::{
     },
 };
 use tauri::{
+    http::{header, HeaderValue, Request, Response},
     ipc::{Channel, CommandArg, CommandItem, InvokeError},
+    webview::{PermissionKind, PermissionResponse},
     AppHandle, Manager, WebviewWindow, WebviewWindowBuilder, WindowEvent,
 };
 
 const LIMIT: usize = 32;
+
+// A file-backed worker has its own CSP. Cover every script response, including
+// future worker entries. Ordinary modules run under the importing page's CSP.
+fn asset_policy(_: Request<Vec<u8>>, response: &mut Response<std::borrow::Cow<'static, [u8]>>) {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if let Some(kind) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    {
+        if matches!(
+            kind.split(';').next(),
+            Some("text/javascript" | "application/javascript")
+        ) {
+            headers.insert(
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static("default-src 'none'"),
+            );
+        }
+    }
+}
+
+fn permission(kind: PermissionKind) -> PermissionResponse {
+    match kind {
+        // WebView2 handles Paste through the normal user permission flow.
+        PermissionKind::ClipboardRead => PermissionResponse::Default,
+        _ => PermissionResponse::Deny,
+    }
+}
 
 #[derive(Default)]
 pub struct Windows {
@@ -88,6 +126,10 @@ pub fn open(app: &AppHandle, desktop: Desktop) -> Result<(), String> {
         };
         builder
             .incognito(remote)
+            .general_autofill_enabled(false)
+            .on_web_resource_request(asset_policy)
+            .on_permission_request(|_, kind| permission(kind))
+            .on_download(|_, _| false)
             .on_navigation(crate::app_page)
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
             .build()
@@ -166,6 +208,46 @@ pub async fn window_action(
 mod tests {
     use super::*;
     use crate::{Remote, Target};
+
+    #[test]
+    fn script_responses_restrict_workers_and_preserve_the_page_policy() {
+        for (kind, policy) in [
+            ("text/javascript", "default-src 'none'"),
+            (
+                "application/javascript; charset=utf-8",
+                "default-src 'none'",
+            ),
+            ("text/html", "script-src 'self'"),
+        ] {
+            let mut response = Response::builder()
+                .header(header::CONTENT_TYPE, kind)
+                .header(header::CONTENT_SECURITY_POLICY, "script-src 'self'")
+                .body(std::borrow::Cow::Borrowed(&[][..]))
+                .unwrap();
+            asset_policy(Request::new(Vec::new()), &mut response);
+            assert_eq!(response.headers()[header::CONTENT_SECURITY_POLICY], policy);
+            assert_eq!(
+                response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+                "nosniff"
+            );
+        }
+    }
+
+    #[test]
+    fn only_paste_uses_browser_permission_prompts() {
+        assert_eq!(
+            permission(PermissionKind::ClipboardRead),
+            PermissionResponse::Default
+        );
+        for kind in [
+            PermissionKind::FileSystemAccess,
+            PermissionKind::Camera,
+            PermissionKind::AutomaticDownloads,
+            PermissionKind::Other,
+        ] {
+            assert_eq!(permission(kind), PermissionResponse::Deny);
+        }
+    }
 
     #[test]
     fn closing_one_window_never_reassigns_its_grants() {

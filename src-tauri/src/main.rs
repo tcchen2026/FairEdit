@@ -622,13 +622,15 @@ fn probe_cli() -> Result<String, String> {
 
 fn app_page(url: &tauri::Url) -> bool {
     #[cfg(windows)]
-    let origin = ("http", Some("tauri.localhost"));
+    let origin = ("https", Some("tauri.localhost"));
     #[cfg(not(windows))]
     let origin = ("tauri", Some("localhost"));
     (url.scheme(), url.host_str()) == origin
         && url.port().is_none()
         && url.username().is_empty()
         && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
         && matches!(url.path(), "/" | "/index.html" | "")
 }
 
@@ -778,18 +780,22 @@ mod tests {
     #[test]
     fn only_the_bundled_index_can_navigate_the_window() {
         let origin = if cfg!(windows) {
-            "http://tauri.localhost"
+            "https://tauri.localhost"
         } else {
             "tauri://localhost"
         };
         for path in ["/", "/index.html"] {
             assert!(app_page(&format!("{origin}{path}").parse().unwrap()));
         }
+        for path in ["/?other", "/index.html#other", "/assets/worker.js"] {
+            assert!(!app_page(&format!("{origin}{path}").parse().unwrap()));
+        }
         for url in [
             "https://example.org/",
             "http://localhost/",
-            "http://tauri.localhost:8080/",
-            "http://user@tauri.localhost/",
+            "http://tauri.localhost/",
+            "https://tauri.localhost:8080/",
+            "https://user@tauri.localhost/",
             "tauri://localhost/secret",
             "file:///tmp/index.html",
             "data:text/html,example",
