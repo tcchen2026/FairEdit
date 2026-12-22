@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Build all packages or publish them together
+        description: Publish all three packages or build them without publishing
         type: choice
-        default: build
-        options: [build, prerelease, release]
+        default: release
+        options: [release, prerelease, build]
 
 permissions:
   contents: read
@@ -103,7 +103,7 @@ jobs:
   macos:
     name: macOS universal DMG
     needs: [linux, windows]
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 85
     environment: release
     outputs:

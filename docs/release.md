@@ -4,9 +4,9 @@ Open **Actions → Release → Run workflow** and choose the source ref. The [ma
 
 | Mode | Result |
 | --- | --- |
-| `build` (default) | Build the three downloads as workflow artifacts. Leave tags and GitHub Releases untouched. |
+| `release` (default) | Build and publish all three files as the latest stable GitHub release. |
 | `prerelease` | Build and publish all three files in a single GitHub prerelease. |
-| `release` | Build and publish all three files as the latest stable GitHub release. |
+| `build` | Build the three downloads as workflow artifacts. Leave tags and GitHub Releases untouched. |
 
 The tag uses the UTC commit date and the first six hex digits of the commit ID. For example, `v2026.12.21-abcdef` identifies one source revision. SSH compares only the date.
 
@@ -14,7 +14,7 @@ The tag uses the UTC commit date and the first six hex digits of the commit ID. 
 
 1. **Linux** runs on `ubuntu-24.04`. It produces `linux-inputs` first. That artifact contains `faird-linux.xz` and `manifest.json`, retained for seven days. The same job consumes the payload to build `FairEdit-Linux-x86_64.AppImage`.
 2. **Windows** runs after Linux on `ubuntu-24.04`. MinGW and Rust build the x64 desktop, native setup dialog and uninstaller. Go builds the native `faird.exe`. The only member of `FairEdit-Windows-x64.zip` is `FairEditSetup.exe`.
-3. **macOS** runs after Windows on `macos-26`. Xcode supplies the SDK. Both the desktop and its native backend are universal binaries. The app carries a single copy of the Linux archive in `Contents/Resources`. The job produces `FairEdit-macOS.dmg`.
+3. **macOS** runs after Windows on `macos-26-intel`. Xcode supplies the SDK. The Intel runner builds universal binaries for both the desktop and its native backend, each supporting Intel and Apple Silicon. The app carries a single copy of the Linux archive in `Contents/Resources`. The job produces `FairEdit-macOS.dmg`.
 4. **Publish** runs only for `prerelease` or `release`. It is the only job granted repository write permission. It checks the source commit, the three SHA-256 digests and the ZIP layout, then uploads all three files into a new draft. It publishes only after the draft's commit, file names and sizes match. A pre-existing tag or release stops the job. Inspect an incomplete draft before retrying.
 
 All desktops use `FAIREDIT_PREBUILT=1`. Windows and macOS download the archive from the same workflow run. Every job checks the manifest against the Linux job's output and verifies the compressed data, entry offsets, ELF headers and member digests. The workflow never launches the cross-built Linux servers.
