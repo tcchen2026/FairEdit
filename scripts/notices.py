@@ -45,6 +45,8 @@ def frontend():
         seen.add(directory)
         pkg = json.loads((directory / "package.json").read_text(encoding="utf-8"))
         include(f"npm {name} {pkg['version']}", directory)
+        if name == "monaco-editor":
+            include("Visual Studio Code Codicons (CC-BY-4.0)", ROOT / "notices/codicons")
         for child in pkg.get("dependencies", {}):
             add(child, directory.parent)
 

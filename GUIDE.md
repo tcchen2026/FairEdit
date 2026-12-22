@@ -289,7 +289,9 @@ python3 -B tests/ssh.py --host rpi --expire /tmp
 
 ## Source and notices
 
-FairEdit’s own code and artwork are licensed under the [Apache License 2.0](LICENSE). Third-party components retain their own licenses. They include Tauri, rfd, tempfile, lzma-rust2, Monaco Editor, xterm.js, Marked, Inter, JetBrains Mono, fsnotify, creack/pty, chardet and Go's x/sys, x/image and x/text packages.
+FairEdit’s own code and artwork are licensed under the [Apache License 2.0](LICENSE). Third-party components retain their own licenses. They include Tauri, rfd, tempfile, lzma-rust2, Monaco Editor, xterm.js, Marked, fsnotify, creack/pty, chardet and Go's x/sys, x/image and x/text packages.
+
+The interface uses [Inter](https://github.com/rsms/inter/blob/master/LICENSE.txt). The editor and terminals use [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono/blob/master/OFL.txt). Both fonts use the SIL Open Font License 1.1. Monaco Editor includes the [Codicons icon font](notices/codicons/NOTICE) by Microsoft and contributors under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 The [Git reader](faird/git.go) runs inside FairEdit’s own workspace service. It reads repository data directly. The desktop packages do not include Git or libgit2. Some build scripts and tests use a separately installed Git executable.
 
