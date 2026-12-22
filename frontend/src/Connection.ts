@@ -245,14 +245,10 @@ export class Connection {
     byId('version-note').hidden = true
   }
   private showVersions(ws: Workspace) {
+    this.dismissNotice()
     if (!ws.serverVersion || !ws.clientVersion) return
     this.builds = 'Client ' + ws.clientVersion + ' · Server ' + ws.serverVersion
-    if (ws.resumed || !ws.clientNotice) return
-    this.dismissNotice()
-    byId('version-message').textContent =
-      ws.clientNotice === 'upgrade'
-        ? 'The server is newer. Upgrade your FairEdit client.'
-        : 'Check for FairEdit client updates'
+    if (ws.resumed || !ws.serverNewer) return
     byId('version-detail').textContent = this.builds
     byId('version-note').hidden = false
     this.noteTimer = window.setTimeout(() => this.dismissNotice(), 10000)

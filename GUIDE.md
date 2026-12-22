@@ -149,7 +149,7 @@ The picker lists recent folders and files for the current host. **Ctrl+O** and *
 | Server date | New SSH connection |
 | --- | --- |
 | Earlier | Upgrade the managed executable atomically, then connect. |
-| Same | Keep the installed server regardless of commit ID or checksum. Show a client update reminder. |
+| Same | Keep the installed server and connect silently, even when commit IDs differ. |
 | Later | Keep the newer server. Show a prompt to upgrade FairEdit. |
 
 The prompt lists both builds, can be dismissed and closes automatically after ten seconds. Hover over the SSH button to inspect the versions again. Automatic reattachment resumes the existing daemon and skips deployment and notices. The prerelease uses a single wire protocol. A server speaking a different protocol cannot be attached.

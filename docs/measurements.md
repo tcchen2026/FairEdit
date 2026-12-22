@@ -92,7 +92,7 @@ The SSH tests used temporary workspaces and system OpenSSH. Two independent deta
 | 2.25 MiB of output while disconnected | The first retained chunk reported a gap. The 2 MiB ring preserved the tail, including the completion marker. |
 | Transport stopped during a desktop edit | The dirty Monaco model and original terminal resumed. Saving updated the remote file and Git status. A same-name local control file remained unchanged. |
 | Manual disconnect | The lower-left status control paused retries until the user selected reconnect. Returning to local opened one empty window. |
-| Server versions | A same-day build with different commit digits and a test client dated one day earlier both connected. The installed server digest remained unchanged. Both client notices were visible. |
+| Server versions | A same-day build with different commit digits and a test client dated one day earlier both connected. The installed server digest remained unchanged. |
 | Managed upgrade | In a separate temporary home on the Raspberry Pi, a running older shell was detached. After replacing the executable, the new bridge recovered the old shell and its variable. A fresh session reported the newer build. |
 | Remote operations | Directory listing, Git status, search, single-file restrictions, a 1 GiB seek and image and Markdown previews passed. |
 

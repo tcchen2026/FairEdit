@@ -10,7 +10,7 @@ export type Workspace = {
   retention?: number
   serverVersion?: string
   clientVersion?: string
-  clientNotice?: 'check' | 'upgrade' | null
+  serverNewer?: boolean
 }
 export type Endpoint = { host: string; path: string; focus?: string; file?: boolean }
 export type Recent = { host: string | null; root: string; file: string | null; single: boolean }

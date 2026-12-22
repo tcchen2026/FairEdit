@@ -14,7 +14,7 @@ struct Attachment {
     #[serde(rename = "serverVersion")]
     server_version: String,
     #[serde(skip)]
-    notice: Option<&'static str>,
+    server_newer: bool,
     #[serde(rename = "sessionID")]
     id: String,
     ticket: String,
@@ -29,11 +29,7 @@ impl Attachment {
     fn parse(message: Value, previous: Option<&Self>, resume: bool) -> Result<Self, String> {
         let mut info: Self =
             serde_json::from_value(message).map_err(|_| "Invalid SSH session response.")?;
-        info.notice = match release_day(&info.server_version)?.cmp(release_day(VERSION)?) {
-            std::cmp::Ordering::Greater => Some("upgrade"),
-            std::cmp::Ordering::Equal => Some("check"),
-            std::cmp::Ordering::Less => None,
-        };
+        info.server_newer = release_day(&info.server_version)? > release_day(VERSION)?;
         if info.protocol != 1
             || !crate::protocol::valid_retention(info.retention)
             || (!resume && info.retention != 1800)
@@ -70,7 +66,7 @@ impl Attachment {
     fn public(&self, host: &str, generation: u64, resumed: bool) -> Value {
         json!({"root":self.root,"name":self.name,"only":self.only,"session":generation,
             "remote":host,"resumed":resumed,"retention":self.retention,
-            "clientVersion":VERSION,"serverVersion":self.server_version,"clientNotice":self.notice})
+            "clientVersion":VERSION,"serverVersion":self.server_version,"serverNewer":self.server_newer})
     }
 }
 
@@ -283,6 +279,15 @@ impl Remote {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn matching_versions_do_not_prompt_for_an_upgrade() {
+        let msg = json!({"protocol":1,"serverVersion":VERSION,"serverNewer":true,
+            "sessionID":"a".repeat(32),"ticket":"b".repeat(52),
+            "generation":1,"retention":1800,"name":"doc","root":"/tmp/doc","only":""});
+        let info = Attachment::parse(msg, None, false).unwrap();
+        assert_eq!(info.public("host", 1, false)["serverNewer"], false);
+    }
+
     #[test]
     fn cancelling_an_old_picker_leaves_its_replacement_alive() {
         let remote = Remote::new(Target::new("test".into(), "".into(), false).unwrap(), None);
