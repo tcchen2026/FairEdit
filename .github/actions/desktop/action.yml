@@ -29,15 +29,16 @@ runs:
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
       with:
         python-version: '3.13'
+        cache: ${{ runner.os == 'macOS' && 'pip' || '' }}
+        cache-dependency-path: packaging/macos/dmg-requirements.txt
     - name: Install Linux desktop dependencies
       if: runner.os == 'Linux'
       shell: bash
       run: |
-        extra=()
-        if [[ $RUNNER_ARCH == X64 ]]; then extra+=(gcc-mingw-w64-x86-64); fi
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends build-essential pkg-config \
-          libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev squashfs-tools "${extra[@]}"
+          libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev squashfs-tools \
+          gcc-mingw-w64-x86-64 clang lld llvm qemu-user
     - name: Install Rust targets
       id: rust
       env:

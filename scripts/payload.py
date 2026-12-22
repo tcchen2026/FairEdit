@@ -123,14 +123,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("build", "verify"))
     parser.add_argument("--directory", type=Path, default=PAYLOAD)
-    parser.add_argument("--native", type=Path, help="Extract the verified Linux server for this build host")
+    parser.add_argument("--native", type=Path, help="Extract the verified server for the Linux desktop")
+    parser.add_argument("--arch", choices=("amd64", "arm64"), help="Override the desktop architecture")
     args = parser.parse_args()
     label = version()
     if args.command == "build":
         build(args.directory, label)
     images = verify(args.directory, label)
     if args.native:
-        arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
+        arch = args.arch or {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
         if platform.system() != "Linux" or not arch:
             parser.error("--native requires x86-64 or ARM64 Linux")
         args.native.write_bytes(images[arch])

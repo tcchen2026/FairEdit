@@ -21,13 +21,17 @@ env:
 
 jobs:
   linux:
-    name: Linux x86-64 and Windows x64 + ARM64
+    name: Linux and Windows (x64 and ARM64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 105
+    timeout-minutes: 135
+    env:
+      LLVM_MINGW_VERSION: '20261104'
+      LLVM_MINGW_SHA256: 919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926
     outputs:
       manifest: ${{ steps.shared.outputs.manifest }}
       archive: ${{ steps.shared.outputs.archive }}
       appimage: ${{ steps.appimage.outputs.sha256 }}
+      appimage_arm64: ${{ steps.arm64.outputs.sha256 }}
       installer: ${{ steps.windows.outputs.x64 }}
       installer_arm64: ${{ steps.windows.outputs.arm64 }}
     steps:
@@ -36,7 +40,25 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/desktop
         with:
-          targets: x86_64-pc-windows-gnu,aarch64-pc-windows-gnullvm
+          targets: aarch64-unknown-linux-gnu,x86_64-pc-windows-gnu,aarch64-pc-windows-gnullvm
+      - name: Cache LLVM-MinGW
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/fairedit-tools/llvm-mingw-*.tar.xz
+          key: llvm-mingw-${{ runner.os }}-${{ runner.arch }}-${{ env.LLVM_MINGW_VERSION }}-${{ env.LLVM_MINGW_SHA256 }}
+      - name: Cache AppImage runtimes
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: out/runtime-*
+          key: appimage-${{ hashFiles('scripts/appimage.py') }}
+      - name: Select the monthly Ubuntu SDK
+        id: sdk
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Cache ARM64 GTK and WebKitGTK libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: tmp/linux-arm64/sysroot
+          key: noble-arm64-${{ steps.sdk.outputs.month }}-${{ hashFiles('scripts/linux-arm64.sh') }}
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: faird/go.mod
@@ -85,16 +107,28 @@ jobs:
           archive: false
           if-no-files-found: error
           overwrite: true
+      - name: Cross-build the Linux ARM64 AppImage
+        id: arm64
+        run: |
+          ./scripts/linux-arm64.sh
+          echo "sha256=$(sha256sum out/release/FairEdit-Linux-arm64.AppImage | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: out/release/FairEdit-Linux-arm64.AppImage
+          archive: false
+          if-no-files-found: error
+          overwrite: true
       - name: Install LLVM-MinGW for Windows ARM64
-        env:
-          LLVM_MINGW_VERSION: '20261104'
-          LLVM_MINGW_SHA256: 919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926
         run: |
           name="llvm-mingw-$LLVM_MINGW_VERSION-ucrt-ubuntu-22.04-x86_64"
-          curl -fsSL --retry 3 --max-time 240 -o "$RUNNER_TEMP/$name.tar.xz" \
-            "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/$name.tar.xz"
-          echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/$name.tar.xz" | sha256sum -c -
-          tar -xJf "$RUNNER_TEMP/$name.tar.xz" -C "$RUNNER_TEMP"
+          mkdir -p "$HOME/fairedit-tools"
+          archive="$HOME/fairedit-tools/$name.tar.xz"
+          if [[ ! -f $archive ]]; then
+            curl -fsSL --retry 3 --max-time 240 -o "$archive" \
+              "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/$name.tar.xz"
+          fi
+          echo "$LLVM_MINGW_SHA256  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
           echo "LLVM_MINGW=$RUNNER_TEMP/$name" >> "$GITHUB_ENV"
       - name: Cross-build both Windows installers
         id: windows
@@ -112,35 +146,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: out/release/FairEdit-Windows-arm64.zip
-          archive: false
-          if-no-files-found: error
-          overwrite: true
-
-  linux_arm64:
-    name: Linux ARM64 AppImage
-    needs: linux
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    outputs:
-      appimage: ${{ steps.appimage.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/desktop
-        with:
-          inputs-sha256: ${{ needs.linux.outputs.archive }}
-      - name: Package the Linux ARM64 AppImage
-        id: appimage
-        env:
-          FAIREDIT_MANIFEST_SHA256: ${{ needs.linux.outputs.manifest }}
-        run: |
-          ./build.sh --release
-          ./scripts/package.sh
-          echo "sha256=$(sha256sum out/release/FairEdit-Linux-arm64.AppImage | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          path: out/release/FairEdit-Linux-arm64.AppImage
           archive: false
           if-no-files-found: error
           overwrite: true
@@ -190,7 +195,7 @@ jobs:
 
   publish:
     name: Publish all five packages
-    needs: [linux, linux_arm64, macos]
+    needs: [linux, macos]
     if: inputs.mode == 'prerelease' || inputs.mode == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -211,7 +216,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APPIMAGE_SHA256: ${{ needs.linux.outputs.appimage }}
-          APPIMAGE_ARM64_SHA256: ${{ needs.linux_arm64.outputs.appimage }}
+          APPIMAGE_ARM64_SHA256: ${{ needs.linux.outputs.appimage_arm64 }}
           INSTALLER_SHA256: ${{ needs.linux.outputs.installer }}
           INSTALLER_ARM64_SHA256: ${{ needs.linux.outputs.installer_arm64 }}
           DMG_SHA256: ${{ needs.macos.outputs.dmg }}

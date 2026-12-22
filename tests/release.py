@@ -11,7 +11,31 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts import release
+from scripts import appimage, release
+
+
+class AppImageTest(unittest.TestCase):
+    def test_runtime_hash_on_cache_hit_and_download(self):
+        data = b"test runtime"
+        bad = data[:-1] + b"!"
+        for machine in appimage.RUNTIMES:
+            with self.subTest(machine=machine), tempfile.TemporaryDirectory() as folder:
+                out = Path(folder)
+                cached = out / f"runtime-{machine}-{appimage.VERSION}"
+                cached.write_bytes(data)
+                with patch.object(appimage, "OUT", out), patch.dict(
+                    appimage.RUNTIMES, {machine: hashlib.sha256(data).hexdigest()}
+                ), patch("subprocess.run") as fetch:
+                    self.assertEqual(appimage.runtime_bytes(machine, out), data)
+                    fetch.assert_not_called()
+                    cached.write_bytes(bad)
+                    (out / "runtime").write_bytes(bad)
+                    with self.assertRaisesRegex(ValueError, "SHA-256"):
+                        appimage.runtime_bytes(machine, out)
+                    fetch.assert_called_once()
+                    (out / "runtime").write_bytes(data)
+                    self.assertEqual(appimage.runtime_bytes(machine, out), data)
+                    self.assertEqual(cached.read_bytes(), data)
 
 
 class ReleaseTest(unittest.TestCase):

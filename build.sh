@@ -13,7 +13,9 @@ case "$OSTYPE" in
 esac
 
 windows_arch=
+linux_arch=
 case "${CARGO_BUILD_TARGET:-}" in
+    aarch64-unknown-linux-gnu) linux_arch=arm64 ;;
     x86_64-pc-windows-gnu) windows_arch=amd64 ;;
     aarch64-pc-windows-gnullvm) windows_arch=arm64 ;;
 esac
@@ -39,6 +41,7 @@ if [[ -n $shared || ${FAIREDIT_PREBUILT:-0} == 1 ]]; then
     verify=(verify)
     if [[ -n $shared && $os == linux ]]; then
         verify+=(--native out/faird.tmp)
+        if [[ -n $linux_arch ]]; then verify+=(--arch "$linux_arch"); fi
     fi
     "$python" -B scripts/payload.py "${verify[@]}"
 else
@@ -104,10 +107,10 @@ elif [[ -n $windows_arch ]]; then
     cp "$bin/WebView2Loader.dll" out/WebView2Loader.dll
 else
     if [[ -z $shared || $os != linux ]]; then
-        build_native_server "$(go env GOARCH)" "faird$ext.tmp"
+        build_native_server "${linux_arch:-$(go env GOARCH)}" "faird$ext.tmp"
     fi
     cargo build "${cargo_flags[@]}"
-    cp "$CARGO_TARGET_DIR/$mode/fairedit$ext" "out/fairedit$ext.tmp"
+    cp "$CARGO_TARGET_DIR/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}$mode/fairedit$ext" "out/fairedit$ext.tmp"
 fi
 
 "$python" -B scripts/notices.py

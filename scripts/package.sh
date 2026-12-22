@@ -3,8 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-label=$(./out/fairedit --version)
-if [[ $label != "FairEdit "* || $(./out/faird --version) != "faird ${label#FairEdit }" ]]; then
+arch=$(uname -m)
+run=()
+if [[ ${CARGO_BUILD_TARGET:-} == aarch64-unknown-linux-gnu && $arch != aarch64 ]]; then
+    arch=aarch64
+    run=(qemu-aarch64 -L "${PKG_CONFIG_SYSROOT_DIR:?Missing ARM64 sysroot}")
+fi
+label=$("${run[@]}" ./out/fairedit --version)
+if [[ $label != "FairEdit "* || $("${run[@]}" ./out/faird --version) != "faird ${label#FairEdit }" ]]; then
     echo "Desktop and native backend versions differ. Rebuild the whole package." >&2
     exit 1
 fi
@@ -16,10 +22,19 @@ fi
 
 python3 -B scripts/appimage.py
 cd out/release
-arch=$(uname -m)
 image=FairEdit-Linux-${arch/aarch64/arm64}.AppImage
-# Exercise the packaged launcher even on build hosts without FUSE.
-packaged=$("./$image" --appimage-extract-and-run --version)
+if (( ${#run[@]} )); then
+    # QEMU user mode cannot follow the launcher's exec into a foreign ELF
+    # without system-wide binfmt registration. Check the extracted payload.
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    bundle="$PWD/$image"
+    (cd "$work" && "${run[@]}" "$bundle" --appimage-extract 'usr/bin/*')
+    cmp ../faird "$work/squashfs-root/usr/bin/faird"
+    packaged=$("${run[@]}" "$work/squashfs-root/usr/bin/fairedit" --version)
+else
+    packaged=$("./$image" --appimage-extract-and-run --version)
+fi
 if [[ $packaged != "$label" ]]; then
     echo "Unexpected application version in $image." >&2
     exit 1
