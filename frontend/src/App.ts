@@ -34,8 +34,8 @@ const panels = { Explorer: 'explorer', Search: 'search-panel', 'Source Control':
 type Panel = keyof typeof panels
 
 export class App {
-  private defaultTheme = themes.find((t) => t === localStorage.getItem('theme')) || 'Graphite'
-  private theme = this.defaultTheme
+  private readonly defaultTheme: Theme = 'Graphite'
+  private theme: Theme = this.defaultTheme
   private panel: Panel = 'Explorer'
   private folder = false
   private workspace?: Workspace

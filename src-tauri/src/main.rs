@@ -2,6 +2,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod backend;
+mod browser;
 #[cfg(target_os = "macos")]
 mod finder;
 mod instance;
@@ -43,7 +44,7 @@ struct Desktop {
     startup: Mutex<Startup>,
     expected_local: Option<Recent>,
     #[cfg(any(windows, target_os = "linux"))]
-    profile: Option<tempfile::TempDir>,
+    _profile: Option<tempfile::TempDir>,
     backend: Mutex<Option<Active>>,
     focus: Option<String>,
     transfers: transfer::Transfers,
@@ -593,13 +594,6 @@ impl Desktop {
             return Err("Select a remote folder or file.".into());
         }
         Ok(Desktop {
-            #[cfg(any(windows, target_os = "linux"))]
-            profile: Some(
-                tempfile::Builder::new()
-                    .prefix("fairedit-ssh-")
-                    .tempdir()
-                    .map_err(|e| e.to_string())?,
-            ),
             remote: Some(Remote::new(target, file)),
             focus,
             ..Default::default()

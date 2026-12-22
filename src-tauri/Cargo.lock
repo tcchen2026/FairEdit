@@ -790,6 +790,7 @@ name = "fairedit"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "flate2",
  "gtk",
  "hex",
@@ -798,6 +799,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "objc2-web-kit",
  "rfd",
  "serde",
  "serde_json",
@@ -807,6 +809,8 @@ dependencies = [
  "tempfile",
  "tokio",
  "webkit2gtk",
+ "webview2-com",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

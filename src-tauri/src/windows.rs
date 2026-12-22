@@ -1,6 +1,6 @@
 //! Each webview has exactly one authority. Window labels are allocated by
 //! native code and never reused, even after a failed or cancelled open.
-use crate::Desktop;
+use crate::{browser, Desktop};
 use std::{
     collections::HashMap,
     ops::Deref,
@@ -30,6 +30,7 @@ fn asset_policy(_: Request<Vec<u8>>, response: &mut Response<std::borrow::Cow<'s
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
+    headers.insert("x-dns-prefetch-control", HeaderValue::from_static("off"));
     if let Some(kind) = headers
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -110,31 +111,43 @@ impl<'a> CommandArg<'a, tauri::Wry> for Caller {
 
 pub fn open(app: &AppHandle, desktop: Desktop) -> Result<(), String> {
     let windows = app.state::<Windows>();
-    let remote = desktop.remote.is_some();
-    // Tauri registers Linux URL schemes once per data directory, while
-    // WebKit creates a fresh context for each private view. Give each its
-    // own key so a second context also receives the app and IPC handlers.
-    #[cfg(any(windows, target_os = "linux"))]
-    let profile = desktop.profile.as_ref().map(|dir| dir.path().to_owned());
     let mut config = app.config().app.windows[0].clone();
+    // Tauri registers Linux schemes once per data directory. Every private
+    // WebKit context needs its own registration, including local windows.
+    #[cfg(any(windows, target_os = "linux"))]
+    let (desktop, profile) = {
+        let profile = tempfile::Builder::new()
+            .prefix("fairedit-window-")
+            .tempdir()
+            .map_err(|e| e.to_string())?;
+        let path = profile.path().to_owned();
+        (
+            Desktop {
+                _profile: Some(profile),
+                ..desktop
+            },
+            path,
+        )
+    };
+    config.url = tauri::WebviewUrl::CustomProtocol(browser::BLANK.parse().unwrap());
     config.label = windows.insert(desktop)?;
+    let gate = browser::Gate::default();
+    let navigation = gate.clone();
     let result = WebviewWindowBuilder::from_config(app, &config).and_then(|builder| {
         #[cfg(any(windows, target_os = "linux"))]
-        let builder = match profile {
-            Some(dir) => builder.data_directory(dir),
-            None => builder,
-        };
+        let builder = builder.data_directory(profile);
         builder
-            .incognito(remote)
+            .incognito(true)
             .general_autofill_enabled(false)
+            .initialization_script_for_all_frames(include_str!("browser.js"))
             .on_web_resource_request(asset_policy)
             .on_permission_request(|_, kind| permission(kind))
             .on_download(|_, _| false)
-            .on_navigation(crate::app_page)
+            .on_navigation(move |url| navigation.allows(url))
             .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
             .build()
     });
-    if let Err(error) = result {
+    if let Err(error) = result.and_then(|window| gate.start(window)) {
         windows.remove(&config.label);
         return Err(error.to_string());
     }

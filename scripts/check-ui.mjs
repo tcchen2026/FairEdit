@@ -22,8 +22,8 @@ assert.doesNotMatch(html, /\son[a-z]+\s*=|\b(?:src|href|action)\s*=\s*["']?\s*ja
 
 const files = readdirSync(new URL('../dist/assets/', import.meta.url)).filter((file) => file.endsWith('.js'))
 const workers = new Set()
-for (const file of files) {
-  const script = ts.createSourceFile(file, read('dist/assets/' + file), ts.ScriptTarget.Latest)
+function checkScript(file, source) {
+  const script = ts.createSourceFile(file, source, ts.ScriptTarget.Latest)
   const worker = file.includes('.worker-')
   function check(node) {
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
@@ -44,6 +44,8 @@ for (const file of files) {
   }
   check(script)
 }
+for (const file of files) checkScript(file, read('dist/assets/' + file))
+checkScript('browser.js', read('src-tauri/src/browser.js'))
 for (const name of ['editor', 'markdown']) {
   const file = files.find((f) => f.startsWith(name + '.worker-'))
   assert.ok(file && workers.has('/assets/' + file), name + ' needs its own bundled worker')
