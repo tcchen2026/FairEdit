@@ -4,20 +4,21 @@ Open **Actions → Release → Run workflow** and choose the source ref. The [ma
 
 | Mode | Result |
 | --- | --- |
-| `release` (default) | Build and publish all three files as the latest stable GitHub release. |
-| `prerelease` | Build and publish all three files in a single GitHub prerelease. |
-| `build` | Build the three downloads as workflow artifacts. Leave tags and GitHub Releases untouched. |
+| `release` (default) | Build and publish all five files as the latest stable GitHub release. |
+| `prerelease` | Build and publish all five files in a single GitHub prerelease. |
+| `build` | Build the five downloads as workflow artifacts. Leave tags and GitHub Releases untouched. |
 
 The tag uses the UTC commit date and the first six hex digits of the commit ID. For example, `v2026.12.21-abcdef` identifies one source revision. SSH compares only the date.
 
 ## Job order
 
-1. **Linux** runs on `ubuntu-24.04`. It produces `linux-inputs` first. That artifact contains `faird-linux.xz` and `manifest.json`, retained for seven days. The same job consumes the payload to build `FairEdit-Linux-x86_64.AppImage`.
-2. **Windows** runs after Linux on `ubuntu-24.04`. MinGW and Rust build the x64 desktop, native setup dialog and uninstaller. Go builds the native `faird.exe`. The only member of `FairEdit-Windows-x64.zip` is `FairEditSetup.exe`.
-3. **macOS** runs after Windows on `macos-26-intel`. Xcode supplies the SDK. The Intel runner builds universal binaries for both the desktop and its native backend, each supporting Intel and Apple Silicon. The app carries a single copy of the Linux archive in `Contents/Resources`. The job produces `FairEdit-macOS.dmg`.
-4. **Publish** runs only for `prerelease` or `release`. It is the only job granted repository write permission. It checks the source commit, the three SHA-256 digests and the ZIP layout, then uploads all three files into a new draft. It publishes only after the draft's commit, file names and sizes match. A pre-existing tag or release stops the job. Inspect an incomplete draft before retrying.
+1. **Linux x86-64 and Windows** share one `ubuntu-24.04` runner. It builds the eight Linux servers first, then the frontend, both Mac backends and the shared license notices. The `desktop-inputs` artifact holds these files for seven days. The job packages `FairEdit-Linux-x86_64.AppImage` before cross-compiling `FairEdit-Windows-x64.zip` with MinGW and `FairEdit-Windows-arm64.zip` with LLVM-MinGW. Each ZIP contains a native `FairEditSetup.exe`.
+2. **Linux ARM64** and **macOS** run in parallel after the first job. Each verifies the archive digest before extracting it. Both reuse the frontend and Go binaries without installing Node or Go. The `ubuntu-24.04-arm` runner builds `FairEdit-Linux-arm64.AppImage`. The `macos-26-intel` runner builds the two Rust targets, merges the Intel and Apple Silicon executables with `lipo`, and packages `FairEdit-macOS.dmg`.
+3. **Publish** runs only for `prerelease` or `release`. It is the only job granted repository write permission. It checks the source commit, five SHA-256 digests and both ZIP layouts, then uploads the files into a new draft. It publishes only after the draft's commit, file names and sizes match. A pre-existing tag or release stops the job. Inspect an incomplete draft before retrying.
 
-All desktops use `FAIREDIT_PREBUILT=1`. Windows and macOS download the archive from the same workflow run. Every job checks the manifest against the Linux job's output and verifies the compressed data, entry offsets, ELF headers and member digests. The workflow never launches the cross-built Linux servers.
+Each desktop verifies the common payload manifest, archive, entry offsets, ELF headers and member digests. Linux extracts the matching native `faird` from that payload. The other desktops ship a native backend alongside the Linux archive.
+
+The [desktop action](../.github/actions/desktop/action.yml) caches Cargo downloads and compiled dependencies by runner OS, CPU, Rust version, Cargo manifests, lockfile and action definition. The first job also caches the pnpm store and Go dependencies. Shared inputs come from the same run. Signing credentials and finished packages stay outside the cache.
 
 ## macOS credentials
 
@@ -39,7 +40,7 @@ The DMG places the app beside a link to Applications. The release job installs p
 
 ## Linux AppImage
 
-Run `./scripts/package.sh` after a Linux release build. It checks that the desktop and native backend have matching versions, builds the AppImage, launches its version command without FUSE and writes a SHA-256 file beside the image. The release workflow uploads the AppImage alone.
+Run `./scripts/package.sh` after a native x86-64 or ARM64 Linux release build. It checks that the desktop and native backend have matching versions, builds the AppImage, launches its version command without FUSE and writes a SHA-256 file beside the image. The release workflow uploads the AppImage alone.
 
 The AppImage uses the host's GTK 3 and WebKitGTK 4.1 libraries. On a machine without FUSE, run `./FairEdit-Linux-x86_64.AppImage --appimage-extract-and-run` and append any file, folder or SSH arguments.
 
@@ -70,7 +71,7 @@ The SSH handshake rejects a Windows marker before opening a shell. Other valid i
 
 ## Build from a checkout
 
-Run `pnpm install --frozen-lockfile` with Node.js 24. Use Rust stable, Go as specified in `faird/go.mod` and Python 3 with LZMA support. The [tool setup](../.github/actions/desktop/action.yml) lists the versions used in Actions.
+Run `pnpm install --frozen-lockfile` with Node.js 24. Use Rust stable, Go as specified in `faird/go.mod` and Python 3 with LZMA support. The [workflow](../.github/workflows/release.yml) pins the LLVM-MinGW download and its SHA-256 digest.
 
 ```sh
 # Generate the common archive once per commit.
@@ -80,9 +81,13 @@ python3 -B scripts/payload.py build
 FAIREDIT_PREBUILT=1 ./build.sh --release
 ./scripts/package.sh
 
-# Windows from x86-64 Linux with gcc-mingw-w64-x86-64.
+# Windows x64 from x86-64 Linux with gcc-mingw-w64-x86-64.
 rustup target add x86_64-pc-windows-gnu
-FAIREDIT_PREBUILT=1 ./scripts/windows.sh
+FAIREDIT_PREBUILT=1 ./scripts/windows.sh x64
+
+# Windows ARM64 from x86-64 Linux with the extracted LLVM-MinGW toolchain.
+rustup target add aarch64-pc-windows-gnullvm
+LLVM_MINGW=/path/to/llvm-mingw FAIREDIT_PREBUILT=1 ./scripts/windows.sh arm64
 
 # macOS with Xcode and the same out/payload directory.
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -90,4 +95,4 @@ FAIREDIT_PREBUILT=1 ./build.sh --release
 ./scripts/macos.sh
 ```
 
-Use separate checkouts or build directories for platform-specific outputs. The downloads land in `out/release/`. Run `python3 -B tests/release.py` to test draft handling with a simulated GitHub CLI.
+Run builds sequentially in a shared checkout so each package finishes before the next target replaces the staging files. The downloads land in `out/release/`. Run `python3 -B tests/release.py` to test draft handling with a simulated GitHub CLI.

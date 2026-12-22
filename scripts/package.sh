@@ -16,7 +16,8 @@ fi
 
 python3 -B scripts/appimage.py
 cd out/release
-image=FairEdit-Linux-x86_64.AppImage
+arch=$(uname -m)
+image=FairEdit-Linux-${arch/aarch64/arm64}.AppImage
 # Exercise the packaged launcher even on build hosts without FUSE.
 packaged=$("./$image" --appimage-extract-and-run --version)
 if [[ $packaged != "$label" ]]; then

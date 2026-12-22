@@ -1,4 +1,5 @@
 """Assemble notices for a desktop build and the bundled Linux servers from the local dependency sources."""
+import argparse
 from collections import defaultdict
 import json
 import os
@@ -54,13 +55,12 @@ def frontend():
         add(name, ROOT / "node_modules")
 
 
-def backend():
+def backend(targets):
     rows = set()
-    native = "windows" if "-windows-" in os.environ.get("CARGO_BUILD_TARGET", "") else run("go", "env", "GOOS")
-    for target in {"linux", native}:
+    for target, arch in targets:
         out = run("go", "list", "-mod=readonly", "-deps", "-f",
                   "{{if .Module}}{{.Module.Path}}|{{.Module.Version}}|{{.Module.Dir}}{{end}}",
-                  ".", cwd=ROOT / "faird", GOOS=target)
+                  ".", cwd=ROOT / "faird", GOOS=target, GOARCH=arch)
         rows.update(out.splitlines())
     for row in sorted(rows):
         name, version, directory = row.split("|")
@@ -111,10 +111,27 @@ def desktop():
         copyfile(rust, OUT / "RUST_LIBRARY_NOTICES.html")
 
 
-if __name__ == "__main__":
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shared", type=Path, help="Save the frontend and Go notices for the release runners")
+    args = parser.parse_args()
     OUT.mkdir(exist_ok=True)
-    frontend()
-    backend()
+    shared = os.environ.get("FAIREDIT_SHARED_DIR")
+    if args.shared:
+        frontend()
+        backend((system, arch) for system in ("linux", "darwin", "windows") for arch in ("amd64", "arm64"))
+        args.shared.write_text(json.dumps({"inventory": inventory, "blocks": blocks}), encoding="utf-8")
+        return
+    if shared:
+        data = json.loads((Path(shared) / "notices.json").read_text(encoding="utf-8"))
+        inventory.extend(data["inventory"])
+        blocks.update(data["blocks"])
+    else:
+        frontend()
+        target = os.environ.get("CARGO_BUILD_TARGET", "")
+        native = "windows" if "-windows-" in target else run("go", "env", "GOOS")
+        arch = "arm64" if target.startswith("aarch64-") else run("go", "env", "GOARCH")
+        backend({("linux", arch), (native, arch)})
     desktop()
     with (OUT / "THIRD_PARTY_NOTICES.txt").open("w", encoding="utf-8") as file:
         file.write("FairEdit third-party notices\n\n")
@@ -124,3 +141,7 @@ if __name__ == "__main__":
             file.write("\n" + "=" * 78 + "\n")
             file.write("\n".join(labels) + "\n\n" + text + "\n")
     print(f"Collected license files for {len(inventory)} packages and runtimes")
+
+
+if __name__ == "__main__":
+    main()

@@ -9,16 +9,22 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "out"
-RUNTIME = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64"
-DIGEST = "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+VERSION = "20251108"
+RUNTIMES = {
+    "x86_64": "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d",
+    "aarch64": "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444",
+}
 
 
 def build(work):
-    runtime = OUT / "runtime-x86_64-20251108"
-    if not runtime.exists() or sha256(runtime.read_bytes()).hexdigest() != DIGEST:
+    machine = platform.machine()
+    digest = RUNTIMES[machine]
+    runtime = OUT / f"runtime-{machine}-{VERSION}"
+    if not runtime.exists() or sha256(runtime.read_bytes()).hexdigest() != digest:
+        url = f"https://github.com/AppImage/type2-runtime/releases/download/{VERSION}/runtime-{machine}"
         download = work / "runtime"
-        subprocess.run(["curl", "-fsSL", "--retry", "3", "--max-time", "120", "-o", download, RUNTIME], check=True)
-        if sha256(download.read_bytes()).hexdigest() != DIGEST:
+        subprocess.run(["curl", "-fsSL", "--retry", "3", "--max-time", "120", "-o", download, url], check=True)
+        if sha256(download.read_bytes()).hexdigest() != digest:
             raise ValueError("Unexpected AppImage runtime checksum")
         download.replace(runtime)
     app = work / "AppDir"
@@ -40,7 +46,8 @@ def build(work):
 
     fs = work / "app.squashfs"
     subprocess.run(["mksquashfs", app, fs, "-noappend", "-all-root", "-comp", "zstd", "-no-progress"], check=True)
-    bundle = work / "FairEdit-Linux-x86_64.AppImage"
+    arch = "arm64" if machine == "aarch64" else machine
+    bundle = work / f"FairEdit-Linux-{arch}.AppImage"
     with bundle.open("wb") as file:
         for part in (runtime, fs):
             with part.open("rb") as src:
@@ -51,7 +58,7 @@ def build(work):
 
 
 if __name__ == "__main__":
-    if platform.machine() != "x86_64" or platform.system() != "Linux":
-        raise SystemExit("Build the AppImage on x86-64 Linux.")
+    if platform.machine() not in RUNTIMES or platform.system() != "Linux":
+        raise SystemExit("Build the AppImage on x86-64 or ARM64 Linux.")
     with tempfile.TemporaryDirectory(dir=OUT) as temporary:
         build(Path(temporary))

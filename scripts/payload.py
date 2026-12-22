@@ -6,6 +6,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import platform
 import re
 import struct
 import subprocess
@@ -122,8 +123,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("build", "verify"))
     parser.add_argument("--directory", type=Path, default=PAYLOAD)
+    parser.add_argument("--native", type=Path, help="Extract the verified Linux server for this build host")
     args = parser.parse_args()
     label = version()
     if args.command == "build":
         build(args.directory, label)
-    verify(args.directory, label)
+    images = verify(args.directory, label)
+    if args.native:
+        arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
+        if platform.system() != "Linux" or not arch:
+            parser.error("--native requires x86-64 or ARM64 Linux")
+        args.native.write_bytes(images[arch])
+        args.native.chmod(0o755)

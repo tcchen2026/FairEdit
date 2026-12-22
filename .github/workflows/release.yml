@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Publish all three packages or build them without publishing
+        description: Publish all five packages or build them without publishing
         type: choice
         default: release
         options: [release, prerelease, build]
@@ -16,44 +16,65 @@ concurrency:
   group: fairedit-release-${{ github.sha }}
   cancel-in-progress: false
 
+env:
+  FAIREDIT_SHARED_DIR: out/shared
+
 jobs:
   linux:
-    name: Shared Linux servers and x86-64 AppImage
+    name: Linux x86-64 and Windows x64 + ARM64
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 105
     outputs:
-      manifest: ${{ steps.payload.outputs.sha256 }}
+      manifest: ${{ steps.shared.outputs.manifest }}
+      archive: ${{ steps.shared.outputs.archive }}
       appimage: ${{ steps.appimage.outputs.sha256 }}
+      installer: ${{ steps.windows.outputs.x64 }}
+      installer_arm64: ${{ steps.windows.outputs.arm64 }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: ./.github/actions/desktop
-      - name: Build the shared faird payload first
-        id: payload
+        with:
+          targets: x86_64-pc-windows-gnu,aarch64-pc-windows-gnullvm
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: faird/go.mod
+          cache-dependency-path: faird/go.sum
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+        with:
+          cache: true
+      - name: Build the Linux servers, frontend and Mac backends once
+        id: shared
         run: |
           python3 -B scripts/payload.py build
-          echo "sha256=$(sha256sum out/payload/manifest.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          pnpm install --frozen-lockfile
+          pnpm run build:ui
+          mkdir -p "$FAIREDIT_SHARED_DIR"
+          version=$(scripts/current-tree-version.sh)
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go -C faird build -mod=readonly -buildvcs=false -trimpath \
+              -ldflags="-s -w -X main.buildVersion=$version" -o "../$FAIREDIT_SHARED_DIR/faird-$arch" .
+          done
+          python3 -B scripts/notices.py --shared "$FAIREDIT_SHARED_DIR/notices.json"
+          tar -cf "$RUNNER_TEMP/desktop-inputs.tar" dist out/payload "$FAIREDIT_SHARED_DIR"
+          manifest=$(sha256sum out/payload/manifest.json | cut -d ' ' -f 1)
+          echo "manifest=$manifest" >> "$GITHUB_OUTPUT"
+          echo "FAIREDIT_MANIFEST_SHA256=$manifest" >> "$GITHUB_ENV"
+          echo "archive=$(sha256sum "$RUNNER_TEMP/desktop-inputs.tar" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: linux-inputs
-          path: |
-            out/payload/manifest.json
-            out/payload/faird-linux.xz
-          compression-level: 0
+          name: desktop-inputs
+          path: ${{ runner.temp }}/desktop-inputs.tar
           retention-days: 7
           if-no-files-found: error
           overwrite: true
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
-            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev squashfs-tools
-      - name: Build the Linux desktop and AppImage
+      - name: Package the Linux x86-64 AppImage
         id: appimage
-        env:
-          FAIREDIT_PREBUILT: '1'
-          FAIREDIT_MANIFEST_SHA256: ${{ steps.payload.outputs.sha256 }}
         run: |
           ./build.sh --release
           ./scripts/package.sh
@@ -64,45 +85,69 @@ jobs:
           archive: false
           if-no-files-found: error
           overwrite: true
-
-  windows:
-    name: Windows x64 installer
-    needs: linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    outputs:
-      installer: ${{ steps.installer.outputs.sha256 }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: linux-inputs
-          path: out/payload
-      - uses: ./.github/actions/desktop
-        with:
-          targets: x86_64-pc-windows-gnu
-      - name: Cross-build the desktop and package FairEditSetup.exe
-        id: installer
+      - name: Install LLVM-MinGW for Windows ARM64
         env:
-          FAIREDIT_PREBUILT: '1'
-          FAIREDIT_MANIFEST_SHA256: ${{ needs.linux.outputs.manifest }}
+          LLVM_MINGW_VERSION: '20261104'
+          LLVM_MINGW_SHA256: 919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
-          ./scripts/windows.sh
-          echo "sha256=$(sha256sum out/release/FairEdit-Windows-x64.zip | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          name="llvm-mingw-$LLVM_MINGW_VERSION-ucrt-ubuntu-22.04-x86_64"
+          curl -fsSL --retry 3 --max-time 240 -o "$RUNNER_TEMP/$name.tar.xz" \
+            "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/$name.tar.xz"
+          echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/$name.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$name.tar.xz" -C "$RUNNER_TEMP"
+          echo "LLVM_MINGW=$RUNNER_TEMP/$name" >> "$GITHUB_ENV"
+      - name: Cross-build both Windows installers
+        id: windows
+        run: |
+          for arch in x64 arm64; do
+            ./scripts/windows.sh "$arch"
+            echo "$arch=$(sha256sum "out/release/FairEdit-Windows-$arch.zip" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: out/release/FairEdit-Windows-x64.zip
           archive: false
           if-no-files-found: error
           overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: out/release/FairEdit-Windows-arm64.zip
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+
+  linux_arm64:
+    name: Linux ARM64 AppImage
+    needs: linux
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    outputs:
+      appimage: ${{ steps.appimage.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/desktop
+        with:
+          inputs-sha256: ${{ needs.linux.outputs.archive }}
+      - name: Package the Linux ARM64 AppImage
+        id: appimage
+        env:
+          FAIREDIT_MANIFEST_SHA256: ${{ needs.linux.outputs.manifest }}
+        run: |
+          ./build.sh --release
+          ./scripts/package.sh
+          echo "sha256=$(sha256sum out/release/FairEdit-Linux-arm64.AppImage | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: out/release/FairEdit-Linux-arm64.AppImage
+          archive: false
+          if-no-files-found: error
+          overwrite: true
 
   macos:
     name: macOS universal DMG
-    needs: [linux, windows]
+    needs: linux
     runs-on: macos-26-intel
     timeout-minutes: 85
     environment: release
@@ -112,16 +157,12 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: linux-inputs
-          path: out/payload
       - uses: ./.github/actions/desktop
         with:
+          inputs-sha256: ${{ needs.linux.outputs.archive }}
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - name: Build both Mac architectures with Xcode
+      - name: Build both Rust targets and merge the universal binaries
         env:
-          FAIREDIT_PREBUILT: '1'
           FAIREDIT_MANIFEST_SHA256: ${{ needs.linux.outputs.manifest }}
         run: |
           xcodebuild -version
@@ -148,8 +189,8 @@ jobs:
           overwrite: true
 
   publish:
-    name: Publish all three clients
-    needs: [linux, windows, macos]
+    name: Publish all five packages
+    needs: [linux, linux_arm64, macos]
     if: inputs.mode == 'prerelease' || inputs.mode == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -170,7 +211,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           APPIMAGE_SHA256: ${{ needs.linux.outputs.appimage }}
-          INSTALLER_SHA256: ${{ needs.windows.outputs.installer }}
+          APPIMAGE_ARM64_SHA256: ${{ needs.linux_arm64.outputs.appimage }}
+          INSTALLER_SHA256: ${{ needs.linux.outputs.installer }}
+          INSTALLER_ARM64_SHA256: ${{ needs.linux.outputs.installer_arm64 }}
           DMG_SHA256: ${{ needs.macos.outputs.dmg }}
           MODE: ${{ inputs.mode }}
         run: python3 -B scripts/release.py

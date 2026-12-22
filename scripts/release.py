@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish all three desktop downloads from a new GitHub draft."""
+"""Publish all five desktop downloads from a new GitHub draft."""
 import hashlib
 import json
 import os
@@ -10,7 +10,9 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = {
     "FairEdit-Linux-x86_64.AppImage": "APPIMAGE_SHA256",
+    "FairEdit-Linux-arm64.AppImage": "APPIMAGE_ARM64_SHA256",
     "FairEdit-Windows-x64.zip": "INSTALLER_SHA256",
+    "FairEdit-Windows-arm64.zip": "INSTALLER_ARM64_SHA256",
     "FairEdit-macOS.dmg": "DMG_SHA256",
 }
 
@@ -47,9 +49,9 @@ def publish(files, tag, commit, mode):
         raise ValueError(f"Release {tag} exists. Inspect it before retrying.")
     pre = mode == "prerelease"
     notes = (
-        "Choose the download for your desktop. All three include the eight Linux SSH servers.\n\n"
-        "- Linux x86-64 requires GTK 3 and WebKitGTK 4.1. Make the AppImage executable before opening it.\n"
-        "- On Windows x64, extract the ZIP and run FairEditSetup.exe. The editor uses WebView2.\n"
+        "Each download includes the eight Linux SSH servers.\n\n"
+        "- Linux (x86-64 or ARM64) requires GTK 3 and WebKitGTK 4.1. Make the AppImage executable before opening it.\n"
+        "- On Windows (x64 or ARM64), extract the ZIP and run FairEditSetup.exe. The editor uses WebView2.\n"
         "- On macOS 13 or later, open the DMG and drag FairEdit into Applications."
     )
     gh("create", tag, *map(str, files), "--draft", "--target", commit, "--title", "FairEdit " + tag,

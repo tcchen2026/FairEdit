@@ -77,16 +77,21 @@ fn main() {
     fs::write(out.join("version.h"), format!(
         "#define BUILD_LABEL \"{version}\"\n#define FILE_VERSION {year},{month},{day},0\n#define GRID_BOTTOM {bottom}\n"
     )).unwrap();
+    let windres = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
+        "x86_64" => "x86_64-w64-mingw32-windres",
+        "aarch64" => "aarch64-w64-mingw32-windres",
+        arch => panic!("Unsupported Windows installer architecture: {arch}"),
+    };
     for bin in ["fairedit-setup", "fairedit-uninstall"] {
         let obj = out.join(format!("{bin}.o"));
-        let mut cmd = Command::new("x86_64-w64-mingw32-windres");
+        let mut cmd = Command::new(windres);
         if bin == "fairedit-uninstall" {
             cmd.arg("-DUNINSTALLER");
         }
         assert!(cmd
             .arg("-I")
             .arg(&out)
-            .args(["-i", "setup.rc", "-o"])
+            .args(["-i", "setup.rc", "-O", "coff", "-o"])
             .arg(&obj)
             .status()
             .expect("Run MinGW windres")

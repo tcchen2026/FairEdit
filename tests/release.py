@@ -72,14 +72,28 @@ class ReleaseTest(unittest.TestCase):
                        {"assets": self.draft["assets"][1:]}]:
             self.attempt("release", [missing, "", json.dumps({**self.draft, **change})])
 
+    def test_both_arm64_downloads_are_required(self):
+        self.assertEqual(len(self.files), 5)
+        for name in ("FairEdit-Linux-arm64.AppImage", "FairEdit-Windows-arm64.zip"):
+            with self.subTest(name=name):
+                path = self.folder / name
+                data = path.read_bytes()
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, "Missing release asset"):
+                    release.downloads(self.folder)
+                path.write_bytes(data)
+
     def test_wrong_archive_contents(self):
-        installer = self.folder / "FairEdit-Windows-x64.zip"
-        with ZipFile(installer, "a") as archive:
-            archive.writestr("extra.dll", b"unexpected")
-        digest = hashlib.sha256(installer.read_bytes()).hexdigest()
-        with patch.dict(os.environ, INSTALLER_SHA256=digest):
-            with self.assertRaisesRegex(ValueError, "FairEditSetup"):
-                release.downloads(self.folder)
+        for installer in self.folder.glob("FairEdit-Windows-*.zip"):
+            with self.subTest(name=installer.name):
+                original = installer.read_bytes()
+                with ZipFile(installer, "a") as archive:
+                    archive.writestr("extra.dll", b"unexpected")
+                digest = hashlib.sha256(installer.read_bytes()).hexdigest()
+                with patch.dict(os.environ, {release.ASSETS[installer.name]: digest}):
+                    with self.assertRaisesRegex(ValueError, "FairEditSetup"):
+                        release.downloads(self.folder)
+                installer.write_bytes(original)
 
     def test_changed_download(self):
         self.files[0].write_bytes(b"wrong artifact")

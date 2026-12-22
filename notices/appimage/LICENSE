@@ -1,5 +1,5 @@
-The AppImage runtime, release 20251108 of https://github.com/AppImage/type2-runtime, unmodified: the first part of
-FairEdit-Linux-x86_64.AppImage, which mounts the rest (a squashfs image) and starts the app. It is a static program
+The unmodified AppImage runtime from release 20251108 of https://github.com/AppImage/type2-runtime forms the first
+part of each FairEdit AppImage. It mounts the rest (a squashfs image) and starts the app. It is a static program
 of the AppImage project; inside it are libfuse, squashfuse, zstd, zlib and musl libc, under the licences below. Its
 source and how it is built: https://github.com/AppImage/type2-runtime/tree/20251108; libfuse's source:
 https://github.com/libfuse/libfuse.

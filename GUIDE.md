@@ -8,11 +8,11 @@
 
 | Desktop | Installation |
 | --- | --- |
-| Linux x86-64 | Make `FairEdit-Linux-x86_64.AppImage` executable. The desktop uses the system GTK 3 and WebKitGTK 4.1. |
-| Windows x64 | Extract `FairEdit-Windows-x64.zip` and run `FairEditSetup.exe`. It installs in `%LOCALAPPDATA%\FairEdit` for the current user. The desktop requires the Microsoft Edge WebView2 Runtime. |
+| Linux x86-64 or ARM64 | Make `FairEdit-Linux-x86_64.AppImage` or `FairEdit-Linux-arm64.AppImage` executable. The desktop uses the system GTK 3 and WebKitGTK 4.1. |
+| Windows x64 or ARM64 | Extract `FairEdit-Windows-x64.zip` or `FairEdit-Windows-arm64.zip` and run `FairEditSetup.exe`. It installs in `%LOCALAPPDATA%\FairEdit` for the current user. The desktop requires the Microsoft Edge WebView2 Runtime. |
 | macOS 13 or later | Open `FairEdit-macOS.dmg` and drag FairEdit to Applications. The app runs on Apple Silicon and Intel. |
 
-The [release workflow](docs/release.md) builds all three downloads. Each includes the complete Linux SSH payload. Keep the native `fairedit` and `faird` programs together in unpacked development builds.
+The [release workflow](docs/release.md) builds all five downloads. Each includes the complete Linux SSH payload. Keep the native `fairedit` and `faird` programs together in unpacked development builds.
 
 On Windows, **Open with FairEdit** opens a folder from its context menu or from a right-click on the folder background. Setup lets you turn this off, add the command to all files, and choose individual extensions under **File types**. Open **Settings → Apps → Default apps** to change a default. On macOS, choose FairEdit in Finder's **Open With** menu. Use **Get Info → Open with → Change All** to change the default for that type.
 

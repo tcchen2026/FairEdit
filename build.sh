@@ -12,7 +12,12 @@ case "$OSTYPE" in
     *) echo "Unsupported desktop OS." >&2; exit 1 ;;
 esac
 
-if [[ ${CARGO_BUILD_TARGET:-} == x86_64-pc-windows-gnu ]]; then
+windows_arch=
+case "${CARGO_BUILD_TARGET:-}" in
+    x86_64-pc-windows-gnu) windows_arch=amd64 ;;
+    aarch64-pc-windows-gnullvm) windows_arch=arm64 ;;
+esac
+if [[ -n $windows_arch ]]; then
     os=windows
     ext=.exe
 fi
@@ -25,12 +30,17 @@ if [[ ! $FAIREDIT_VERSION =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}-[0-9a-f]{6}$ ]]; the
 fi
 printf 'Building FairEdit %s for %s\n' "$FAIREDIT_VERSION" "$os"
 export FAIREDIT_PAYLOAD_DIR="$PWD/out/payload"
-if [[ ${FAIREDIT_PREBUILT:-0} == 1 ]]; then
+shared=${FAIREDIT_SHARED_DIR:-}
+if [[ -n $shared || ${FAIREDIT_PREBUILT:-0} == 1 ]]; then
     if [[ ${GITHUB_ACTIONS:-} == true && ! ${FAIREDIT_MANIFEST_SHA256:-} =~ ^[a-f0-9]{64}$ ]]; then
         echo "Missing faird manifest digest." >&2
         exit 1
     fi
-    "$python" -B scripts/payload.py verify
+    verify=(verify)
+    if [[ -n $shared && $os == linux ]]; then
+        verify+=(--native out/faird.tmp)
+    fi
+    "$python" -B scripts/payload.py "${verify[@]}"
 else
     "$python" -B scripts/payload.py build
 fi
@@ -70,23 +80,32 @@ build_native_server() (
     go build -mod=readonly -buildvcs=false -trimpath -ldflags="$go_flags" -o "../out/$2" .
 )
 
-pnpm run build:ui
+if [[ -z $shared ]]; then
+    pnpm run build:ui
+elif [[ ! -s dist/index.html || ! -s $shared/notices.json ]]; then
+    echo "Missing shared desktop inputs." >&2
+    exit 1
+fi
 if [[ $os == darwin ]]; then
     export MACOSX_DEPLOYMENT_TARGET=13.0
-    build_native_server amd64 faird-amd64
-    build_native_server arm64 faird-arm64
-    lipo -create out/faird-amd64 out/faird-arm64 -output out/faird.tmp
+    if [[ -z $shared ]]; then
+        build_native_server amd64 faird-amd64
+        build_native_server arm64 faird-arm64
+    fi
+    lipo -create "${shared:-out}/faird-amd64" "${shared:-out}/faird-arm64" -output out/faird.tmp
     cargo build "${cargo_flags[@]}" --target aarch64-apple-darwin --target x86_64-apple-darwin
     lipo -create "$CARGO_TARGET_DIR/aarch64-apple-darwin/$mode/fairedit" \
         "$CARGO_TARGET_DIR/x86_64-apple-darwin/$mode/fairedit" -output out/fairedit.tmp
-elif [[ ${CARGO_BUILD_TARGET:-} == x86_64-pc-windows-gnu ]]; then
-    build_native_server amd64 faird.exe.tmp
+elif [[ -n $windows_arch ]]; then
+    build_native_server "$windows_arch" faird.exe.tmp
     cargo build "${cargo_flags[@]}" --target "$CARGO_BUILD_TARGET"
     bin="$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/$mode"
     cp "$bin/fairedit.exe" out/fairedit.exe.tmp
     cp "$bin/WebView2Loader.dll" out/WebView2Loader.dll
 else
-    build_native_server "$(go env GOARCH)" "faird$ext.tmp"
+    if [[ -z $shared || $os != linux ]]; then
+        build_native_server "$(go env GOARCH)" "faird$ext.tmp"
+    fi
     cargo build "${cargo_flags[@]}"
     cp "$CARGO_TARGET_DIR/$mode/fairedit$ext" "out/fairedit$ext.tmp"
 fi
