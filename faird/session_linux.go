@@ -19,6 +19,9 @@ import (
 )
 
 const protocolVersion = 1
+
+// Earlier clients refuse a new session with any other duration. A client that
+// prefers a different one asks for it when it attaches.
 const retention = 30 * time.Minute
 
 func remoteCommand(args []string) (bool, error) {
@@ -267,6 +270,9 @@ func runSession(listener *net.UnixListener, id string, lease time.Duration) erro
 			if kind != "" && (kind != "folder" && kind != "file" || (kind == "file") != (owner.only != "")) {
 				fail("The selected path changed type. Select it again.")
 				return nil
+			}
+			if validRetention(q.Args.Retention) {
+				lease = time.Duration(q.Args.Retention) * time.Second
 			}
 		} else if q.Args.SessionID != id || subtle.ConstantTimeCompare([]byte(q.Args.Ticket), []byte(ticket)) != 1 {
 			fail("Remote session unavailable or expired.")

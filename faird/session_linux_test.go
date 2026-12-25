@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -102,7 +103,7 @@ func (s *sessionFixture) call(c net.Conn, id uint64, op string, args M) M {
 	return ret
 }
 
-func (s *sessionFixture) attach(ticket string) (net.Conn, M) {
+func (s *sessionFixture) attach(ticket string, extra ...M) (net.Conn, M) {
 	s.Helper()
 	c, err := net.DialTimeout("unix", s.address, time.Second)
 	if err != nil {
@@ -114,6 +115,9 @@ func (s *sessionFixture) attach(ticket string) (net.Conn, M) {
 		args["sessionID"] = s.id
 		args["ticket"] = ticket
 		args["path"] = "/"
+	}
+	for _, more := range extra {
+		maps.Copy(args, more)
 	}
 	return c, s.call(c, 1, "attach", args)
 }
@@ -307,7 +311,7 @@ func TestSessionRetentionFollowsWorkspace(t *testing.T) {
 	if info["retention"] != float64(1800) {
 		t.Fatal("incorrect initial retention")
 	}
-	for i, seconds := range []int{28800, 86400, 604800, 1800} {
+	for i, seconds := range []int{28800, 14400, 86400, 604800, 1800} {
 		if s.call(c, 2, "setRetention", M{"retention": seconds})["data"] != float64(seconds) {
 			t.Fatalf("could not select %d seconds", seconds)
 		}
@@ -327,6 +331,26 @@ func TestSessionRetentionFollowsWorkspace(t *testing.T) {
 	}
 	s.call(c, 5, "endSession", nil)
 	s.wait(2 * time.Second)
+}
+
+func TestNewSessionUsesRequestedRetention(t *testing.T) {
+	// Earlier clients send nothing and expect 30 minutes.
+	for asked, want := range map[int]float64{0: 1800, 14400: 14400, 604800: 604800, 3600: 1800, -1: 1800} {
+		s := newSessionFixture(t, retention)
+		c, msg := s.attach("", M{"retention": asked})
+		info := msg["data"].(M)
+		if info["retention"] != want {
+			t.Errorf("asked for %d and got %v", asked, info["retention"])
+		}
+		c.Close()
+		// Only setRetention can change a session that already exists.
+		c, msg = s.attach(info["ticket"].(string), M{"retention": 86400})
+		if got := msg["data"].(M)["retention"]; got != want {
+			t.Errorf("resume changed %v to %v", want, got)
+		}
+		s.call(c, 2, "endSession", nil)
+		s.wait(2 * time.Second)
+	}
 }
 
 func TestLeaseChangeTakesEffectOnNextDisconnect(t *testing.T) {

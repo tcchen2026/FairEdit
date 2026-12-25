@@ -433,7 +433,7 @@ pub fn event(name: &str, data: &Value, size: usize) -> bool {
 }
 
 pub fn valid_retention(seconds: u64) -> bool {
-    matches!(seconds, 1_800 | 28_800 | 86_400 | 604_800)
+    matches!(seconds, 1_800 | 14_400 | 28_800 | 86_400 | 604_800)
 }
 
 pub fn reply(op: &str, v: &Value, size: usize) -> bool {

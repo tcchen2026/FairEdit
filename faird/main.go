@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -339,6 +340,11 @@ func (w *workspace) detach() {
 
 // Each attachment has fresh queues and request IDs. Only terminal state and
 // the save lock survive reconnects. Never deliver a late reply on a new link.
+// A user keeps a detached session for one of these durations, in seconds.
+func validRetention(seconds int) bool {
+	return slices.Contains([]int{1800, 14400, 28800, 86400, 604800}, seconds)
+}
+
 func (w *workspace) serve(r io.Reader, out io.Writer, conn *net.UnixConn) bool {
 	if w.only == "" {
 		w.watches = newWatchSet(w)
@@ -382,11 +388,10 @@ func (w *workspace) serve(r io.Reader, out io.Writer, conn *net.UnixConn) bool {
 		// Only the connection reader changes the lease. A following detach
 		// or EOF must see the duration we acknowledged, even on a busy link.
 		if conn != nil && q.Op == "setRetention" {
-			switch q.Args.Retention {
-			case 1800, 28800, 86400, 604800:
+			if validRetention(q.Args.Retention) {
 				w.lease = time.Duration(q.Args.Retention) * time.Second
 				w.enqueue(M{"id": q.ID, "data": q.Args.Retention})
-			default:
+			} else {
 				w.enqueue(M{"id": q.ID, "error": "Unsupported session retention."})
 			}
 			continue

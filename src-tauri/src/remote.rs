@@ -8,6 +8,11 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
 
+// Every new session asks for four hours. A server that predates the request
+// ignores it and answers with 30 minutes.
+const RETENTION: u64 = 14_400;
+const EARLIER_RETENTION: u64 = 1_800;
+
 #[derive(serde::Deserialize)]
 pub(crate) struct Attachment {
     protocol: u32,
@@ -32,7 +37,7 @@ impl Attachment {
         info.server_newer = release_day(&info.server_version)? > release_day(VERSION)?;
         if info.protocol != 1
             || !crate::protocol::valid_retention(info.retention)
-            || (!resume && info.retention != 1800)
+            || (!resume && !matches!(info.retention, RETENTION | EARLIER_RETENTION))
             || info.generation == 0
             || info.id.len() != 32
             || !info.id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -272,7 +277,7 @@ impl Remote {
             Some(s) => json!({"protocol":1,"sessionID":s.id,"ticket":s.ticket}),
             None => {
                 let kind = expected_file.map(|is_file| if is_file { "file" } else { "folder" });
-                json!({"protocol":1,"path":path,"kind":kind})
+                json!({"protocol":1,"path":path,"kind":kind,"retention":RETENTION})
             }
         };
         let message = backend.call("attach", args).await?;
@@ -340,16 +345,18 @@ mod tests {
         assert!(Attachment::parse(msg.clone(), Some(&old), true).is_err());
         msg["generation"] = json!(3);
         assert!(Attachment::parse(msg.clone(), Some(&old), true).is_ok());
-        for seconds in [1_800, 28_800, 86_400, 604_800, -1, 0, 60, 604_801] {
+        for seconds in [
+            1_800, 14_400, 28_800, 86_400, 604_800, -1, 0, 60, 3_600, 604_801,
+        ] {
             msg["retention"] = json!(seconds);
-            let valid = matches!(seconds, 1_800 | 28_800 | 86_400 | 604_800);
+            let valid = matches!(seconds, 1_800 | 14_400 | 28_800 | 86_400 | 604_800);
             assert_eq!(
                 Attachment::parse(msg.clone(), Some(&old), true).is_ok(),
                 valid
             );
             assert_eq!(
                 Attachment::parse(msg.clone(), None, false).is_ok(),
-                seconds == 1_800
+                matches!(seconds, 1_800 | 14_400)
             );
             assert_eq!(
                 crate::protocol::reply("setRetention", &msg["retention"], 64),

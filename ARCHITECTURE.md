@@ -9,7 +9,7 @@ Four decisions shape the design.
 1. Run the same workspace program wherever the files live.
 2. Bind each window to one authority. A local window can replace its workspace through the native picker. An SSH window stays bound to its selected endpoint.
 3. Make the cost of showing a screen depend on the requested data. A slow filesystem, large repository, or stalled connection must leave the user free to cancel, switch documents, and close the window.
-4. Give the workspace a lifetime independent of its SSH connection. A detached remote workspace survives for 30 minutes by default.
+4. Give the workspace a lifetime independent of its SSH connection. A detached remote workspace survives for four hours by default.
 
 ## Start with a file or directory
 
@@ -162,7 +162,7 @@ The [SSH transport](src-tauri/src/ssh.rs) lives for one connection. The [workspa
 
 ### Session retention after disconnect
 
-The SSH status menu changes only the attached session. The connection reader processes `setRetention` in wire order before any following detach. It accepts 1,800, 28,800, 86,400 or 604,800 seconds and returns the applied duration. New sessions start at 1,800 seconds. The server includes the current duration in every successful attachment. The client checks it against the same four choices and uses the confirmed value for its retry deadline.
+The SSH status menu changes only the attached session. The connection reader processes `setRetention` in wire order before any following detach. It accepts 1,800, 14,400, 28,800, 86,400 or 604,800 seconds and returns the applied duration. The client asks for 14,400 seconds when it creates a session. A server keeps 1,800 seconds without that request, because earlier clients refuse any other value for a new session. Earlier servers ignore the request, so the client also accepts 1,800. The server includes the current duration in every successful attachment. The client checks it against the same choices and uses the confirmed value for its retry deadline.
 
 | Event | Server action |
 | --- | --- |

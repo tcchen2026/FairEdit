@@ -17,6 +17,7 @@ import type { Recents } from './Recent'
 
 const durations = new Map([
   [1800, '30 minutes'],
+  [14400, '4 hours'],
   [28800, '8 hours'],
   [86400, '1 day'],
   [604800, '7 days'],
@@ -209,7 +210,7 @@ export class Connection {
   }
 
   private get retention() {
-    return this.current?.retention ?? 1800
+    return this.current?.retention ?? 14400
   }
   private async setRetention(retention: number) {
     const ws = this.current
@@ -224,7 +225,7 @@ export class Connection {
     } catch (e) {
       if (this.current === ws && this.attached)
         report(
-          String(e).includes('unknown operation')
+          /unknown operation|Unsupported session retention/.test(String(e))
             ? 'Update faird and start a new session to change retention.'
             : e,
         )

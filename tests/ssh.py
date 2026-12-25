@@ -178,7 +178,7 @@ if __name__ == "__main__":
     parser.add_argument("--pause", type=float, default=2.0)
     parser.add_argument("--overflow", action="store_true", help="Overflow the detached terminal ring")
     lease = parser.add_mutually_exclusive_group()
-    lease.add_argument("--retention", type=int, choices=[1800, 28800, 86400, 604800], default=1800)
+    lease.add_argument("--retention", type=int, choices=[1800, 14400, 28800, 86400, 604800], default=1800)
     lease.add_argument("--expire", action="store_true", help="Wait for the real 30-minute lease to expire")
     parser.add_argument("folder")
     args = parser.parse_args()

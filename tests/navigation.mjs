@@ -37,7 +37,7 @@ async function open(remote, platform = 'Linux x86_64') {
       Object.defineProperty(navigator, 'platform', { value: platform })
       let serial = 0
       let shell = 0
-      let retention = 1800
+      let retention = 14400
       const sequences = new Map()
       window.pty = (id, text) => {
         const sequence = (sequences.get(id) || 0) + text.length
@@ -148,7 +148,7 @@ async function open(remote, platform = 'Linux x86_64') {
             if (a.mode === 'startup' && !remote) return null
             if (window.folderResult === 'existing') return { focused: true }
             if (window.folderResult === 'new') return { pending: (window.pending = ++serial) }
-            if (a.mode !== 'reconnect') retention = 1800
+            if (a.mode !== 'reconnect') retention = 14400
             window.emit = (event, data) => a.events.onmessage({ event, data })
             const selected = a.choice?.path || a.recent?.root || workspace
             const only = a.choice?.file ? selected.split('/').at(-1) : a.recent?.single ? a.recent.file : ''
@@ -1362,16 +1362,17 @@ try {
     assert.equal(await retentionChoice(name).locator('svg').count(), 1)
     assert.equal(await popup().locator('button svg').count(), 1)
   }
-  await checkRetention('30 minutes')
+  await checkRetention('4 hours')
   await page.evaluate(() => (window.refuseRetention = true))
   await retentionChoice('1 day').click()
   await page.locator('#message').getByText('Retention unavailable', { exact: false }).waitFor()
   await page.evaluate(() => (window.refuseRetention = false))
-  await checkRetention('30 minutes')
+  await checkRetention('4 hours')
   for (const [name, seconds] of [
     ['8 hours', 28800],
     ['1 day', 86400],
     ['30 minutes', 1800],
+    ['4 hours', 14400],
     ['7 days', 604800],
   ]) {
     await retentionChoice(name).click()
@@ -1428,7 +1429,7 @@ try {
   await page.waitForSelector('#terminal-panel', { state: 'hidden' })
   await count(0)
   assert.equal(await page.locator('.terminal-host .xterm').count(), 0)
-  await checkRetention('30 minutes')
+  await checkRetention('4 hours')
   await page.keyboard.press('Escape')
   console.log('Verified SSH session durations, failed changes, resume and fresh defaults')
   console.log('Restored every terminal independently and discarded input while offline')
@@ -1657,6 +1658,7 @@ try {
   await page.waitForSelector('#ssh-panel[data-state="connected"]')
   await page.waitForFunction(() => document.querySelectorAll('.port-row[data-state="open"]').length === 2)
   assert.equal((await portRequests('pause')).length, 1)
+  assert.equal(await page.inputValue('#ssh-keep'), '14400')
   await page.selectOption('#ssh-keep', '28800')
   await page.locator('#message').getByText('kept for 8 hours', { exact: false }).waitFor()
   await page.evaluate(() => (window.refusePorts = 'unknown operation "ports"'))
