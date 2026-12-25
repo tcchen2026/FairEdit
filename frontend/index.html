@@ -54,6 +54,7 @@
           <button id="rail-term" title="Open a folder to use terminal tabs" data-icon="terminalTabs" disabled>
             <span id="terminal-count" aria-hidden="true" hidden></span>
           </button>
+          <button id="rail-ssh" data-panel="SSH" title="SSH" data-icon="remote" hidden></button>
           <div class="grow"></div>
           <button data-open="folder" title="Open Folder (Ctrl+Shift+O)" data-icon="folderOpen"></button>
           <button id="open-settings" title="Settings (Ctrl+,)" data-icon="settings"></button>
@@ -137,6 +138,58 @@
               <div class="list" id="history-list" aria-label="Commit history"></div>
               <button id="history-more"></button>
             </div>
+          </section>
+          <section class="sidebarInner" id="ssh-panel" hidden>
+            <div class="section-title">SSH</div>
+            <div class="rootRow ssh-host-row">
+              <span data-icon="remote"></span><strong id="ssh-panel-host"></strong>
+              <span id="ssh-panel-state" role="status"></span>
+            </div>
+            <div class="ssh-session">
+              <label
+                >Keep session
+                <select id="ssh-keep" title="Time to keep the session after a disconnect"></select
+              ></label>
+              <button id="ssh-link">Disconnect</button>
+              <button id="ssh-update">Update Service</button>
+            </div>
+            <div class="rootRow">
+              Ports
+              <button
+                id="port-add"
+                title="Forward a Port"
+                aria-controls="port-form"
+                aria-expanded="false"
+                data-icon="plus"
+              ></button>
+            </div>
+            <form id="port-form" hidden>
+              <div class="switches" role="group" aria-label="Direction">
+                <button type="button" id="port-l" title="Use a port of the host on this computer">
+                  L · Host → here
+                </button>
+                <button type="button" id="port-r" title="Use a port of this computer on the host">
+                  R · Here → host
+                </button>
+              </div>
+              <label
+                ><span id="port-from-label"></span
+                ><input id="port-from" type="number" min="1" max="65535" required
+              /></label>
+              <label
+                ><span id="port-to-label"></span
+                ><input id="port-to" type="number" min="1" max="65535" placeholder="Same"
+              /></label>
+              <p id="port-hint"></p>
+              <button class="primary" id="port-submit"></button>
+            </form>
+            <div id="port-list"></div>
+            <div class="rootRow">
+              Found on host
+              <button id="ports-refresh" title="Refresh Ports Found on Host" data-icon="refresh"></button>
+            </div>
+            <p class="summary" id="ports-summary" role="status"></p>
+            <div class="list" id="ports-found"></div>
           </section>
           <div class="splitter" id="split-side"></div>
         </div>

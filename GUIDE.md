@@ -171,7 +171,21 @@ In a connected SSH window, select **Update Remote Service Now** from the Command
 
 ### Remote boundary
 
-Each SSH window has a private WebView and one fixed SSH destination. Native code uses the calling window to select its workspace. All windows share the desktop process. An SSH window cannot start a local workspace or shell. Explicit uploads and downloads each require a native dialog for one local file. Git, search, image decoding and the PTY stay on the chosen host. Local code validates inbound messages, limits their size and blocks WebView navigation, forwarded connections, clipboard access from terminal output and automatic link opening. A host can still lie about file contents or saves, send misleading output, exhaust its own resources or cause disconnection. This is application-level isolation. It does not sandbox every OS component. See [the trust model](ARCHITECTURE.md#keep-remote-data-away-from-local-authority).
+Each SSH window has a private WebView and one fixed SSH destination. Native code uses the calling window to select its workspace. All windows share the desktop process. An SSH window cannot start a local workspace or shell. Explicit uploads and downloads each require a native dialog for one local file. Git, search, image decoding and the PTY stay on the chosen host. Local code validates inbound messages, limits their size and blocks WebView navigation, port forwards you have not opened, clipboard access from terminal output and automatic link opening. A host can still lie about file contents or saves, send misleading output, exhaust its own resources or cause disconnection. This is application-level isolation. It does not sandbox every OS component. See [the trust model](ARCHITECTURE.md#keep-remote-data-away-from-local-authority).
+
+### Forward a port
+
+Click the **SSH** icon in the sidebar of a connected window with an open folder. The panel shows the session, your forwarded ports and the ports that programs on the host listen on.
+
+- **L · Host → here** opens a host port on your computer. Choose one under **Found on host**, or click **+** and enter its number. FairEdit keeps the same number if it is free and otherwise uses the next one. Click the address to open it in your browser.
+- **R · Here → host** shares a port of your computer with the host. Anyone signed in to the host can use it while it is open. FairEdit asks before it shares each new port.
+- **Found on host** updates when you open the panel or click its refresh button. FairEdit does not check in the background.
+
+Both directions listen on `127.0.0.1` only. Some SSH servers publish shared ports on every network interface. FairEdit detects this and closes the port. Ports close with the window or when the connection drops, and return after a reconnect. Each window can forward up to 16 ports, each over a separate SSH connection with your usual keys and settings.
+
+If your SSH configuration for the host already contains `LocalForward`, `RemoteForward` or `DynamicForward`, FairEdit opens no ports there because OpenSSH would start those too. Connect through an alias without them.
+
+Pages on `127.0.0.1` share cookies whatever their port, so forward only hosts you trust. If a sign-in page accepts only `localhost`, replace `127.0.0.1` with it in the browser.
 
 ### Transfer a file
 
@@ -283,13 +297,14 @@ python3 -B tests/macos.py
 python3 -B tests/ssh.py .
 cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 python3 -B tests/desktop.py
+python3 -B tests/ports.py
 python3 -B tests/cross.py
 python3 -B tests/search_bench.py --shape all
 ```
 
 The navigation test runs the DOM shell and Monaco in headless Chromium with a simulated Tauri bridge. Set `CHROMIUM` to override `/usr/bin/chromium` and set `SCREENSHOTS` to save example screens. No SSH host or built desktop is needed for that test. The Linux Rust transfer tests use Python 3 as an in-memory protocol peer.
 
-The workspace and desktop tests use the built pair. Git provides reference results in tests. The desktop test runs in an isolated Xvfb session with `xauth`, `xdotool` and `dbus-run-session`. The optional cross-architecture test exercises the shared Linux payload with QEMU user emulators. Set `FAIREDIT_BIN` to the desktop executable from an extracted AppImage to run either desktop test against that copy. See [measurement notes](docs/measurements.md) for the stress tests and their limits.
+The workspace and desktop tests use the built pair. Git provides reference results in tests. The desktop test runs in an isolated Xvfb session with `xauth`, `xdotool` and `dbus-run-session`. The port forwarding test also needs `bwrap` and the OpenSSH server program. It runs both ends in a private network and home directory. The optional cross-architecture test exercises the shared Linux payload with QEMU user emulators. Set `FAIREDIT_BIN` to the desktop executable from an extracted AppImage to run either desktop test against that copy. See [measurement notes](docs/measurements.md) for the stress tests and their limits.
 
 To run the optional SSH integration tests, use a test host with an installed backend speaking the current protocol. The terminal tests use a disposable folder. The desktop test creates and removes a dedicated temporary repository and needs Git on the test host. It interrupts only the SSH process it started.
 

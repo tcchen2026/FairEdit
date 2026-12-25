@@ -7,6 +7,7 @@ const paths: Record<string, string> = {
   diff: 'M2 3h16v14H2zM10 3v14M4 10h4m4 0h4m-2-2v4',
   x: 'M5 5l10 10M15 5L5 15',
   minus: 'M3 10h14',
+  plus: 'M10 3v14M3 10h14',
   square: 'M3 3h14v14H3z',
   left: 'M17 10H3m6-6l-6 6 6 6',
   right: 'M3 10h14m-6-6l6 6-6 6',

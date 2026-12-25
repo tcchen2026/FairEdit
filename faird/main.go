@@ -301,6 +301,8 @@ func (w *workspace) dispatch(op string, a Args) (any, error) {
 			return nil, err
 		}
 		return w.diff.query(w, q)
+	case "ports":
+		return listeningPorts()
 	case "termStart":
 		return w.terms.start(w, a)
 	case "termResume":

@@ -7,6 +7,7 @@ mod browser;
 mod finder;
 mod instance;
 mod payload;
+mod ports;
 mod protocol;
 mod recent;
 mod remote;
@@ -47,6 +48,7 @@ struct Desktop {
     opening: tokio::sync::Mutex<Option<Opening>>,
     focus: Option<String>,
     transfers: transfer::Transfers,
+    ports: ports::Ports,
 }
 
 // Finder may supply the first document before the webview asks for its
@@ -249,20 +251,26 @@ fn native_pick(parent: &WebviewWindow, pick: Pick, initial: Option<PathBuf>) -> 
     }
 }
 
+async fn on_main<T: Send + 'static>(
+    window: WebviewWindow,
+    run: impl FnOnce(&WebviewWindow) -> T + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = oneshot::channel();
+    let parent = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = tx.send(run(&parent));
+        })
+        .map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())
+}
+
 async fn pick(
     window: WebviewWindow,
     kind: Pick,
     initial: Option<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
-    let (tx, rx) = oneshot::channel();
-    let parent = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let path = native_pick(&parent, kind, initial);
-            let _ = tx.send(path);
-        })
-        .map_err(|e| e.to_string())?;
-    rx.await.map_err(|e| e.to_string())
+    on_main(window, move |parent| native_pick(parent, kind, initial)).await
 }
 
 #[cfg(any(target_os = "macos", all(test, unix)))]
@@ -554,7 +562,7 @@ async fn request(
         "list" | "release" | "watch" | "clearSearchCache" | "search" | "cancelSearch" | "open"
         | "read" | "stat" | "create" | "mkdir" | "inspectEntry" | "save" | "findInFile" | "git"
         | "gitHistory" | "gitCommitFiles" | "gitDiff" | "previewImage" | "termStart"
-        | "termResume" | "termInput" | "termResize" | "termAck" | "termClose" => {
+        | "termResume" | "termInput" | "termResize" | "termAck" | "termClose" | "ports" => {
             let record = (op == "open")
                 .then(|| args["path"].as_str().map(|s| active.place.with_file(s)))
                 .flatten();
@@ -818,6 +826,7 @@ fn main() {
             recent_entries,
             forget_recent,
             paste,
+            ports::ports,
             request,
             connection_info,
             windows::new_window,

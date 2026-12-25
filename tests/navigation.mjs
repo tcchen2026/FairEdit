@@ -166,6 +166,28 @@ async function open(remote, platform = 'Linux x86_64') {
               serverNewer: false,
             }
           }
+          if (cmd === 'ports') {
+            const { action, id, mode, host, local } = a.request
+            const list = (window.ports ??= [])
+            if (action === 'open') {
+              if (!remote || !a.session) throw new Error('Port forwarding needs an SSH host.')
+              if (window.refusePort) throw new Error(window.refusePort)
+              if (mode === 'L' || window.sharePort)
+                list.push({ id: ++serial, mode, host, local: local ?? host, open: true, note: '' })
+            }
+            if (action === 'close')
+              list.splice(
+                list.findIndex((p) => p.id === id),
+                1,
+              )
+            if (action === 'pause' || action === 'resume')
+              for (const p of list) Object.assign(p, { open: action === 'resume', note: '' })
+            return structuredClone(list)
+          }
+          if (cmd === 'window_ready') {
+            window.notice = (msg) => a.notices.onmessage(msg)
+            return
+          }
           if (cmd === 'transfer') {
             a.progress.onmessage({ done: 262144, total: 1048576 })
             if (a.direction === 'download')
@@ -221,6 +243,21 @@ async function open(remote, platform = 'Linux x86_64') {
                 1,
               )
             if (a.op === 'watch') return []
+            if (a.op === 'ports') {
+              if (window.refusePorts) throw new Error(window.refusePorts)
+              const listener = (port, address = '127.0.0.1', own = true) => ({ port, address, own })
+              return {
+                ports: [
+                  listener(3000),
+                  listener(3000, '::1'),
+                  listener(5173, '::1'),
+                  listener(8080, '0.0.0.0'),
+                  listener(9100, '192.0.2.7'),
+                  listener(22, '0.0.0.0', false),
+                ],
+                partial: false,
+              }
+            }
             if (a.op === 'git')
               return {
                 available: true,
@@ -1510,6 +1547,127 @@ try {
     assert.equal(await clipboard(), 'mine')
   }
   console.log('Each desktop copied selected and offered text only when the user asked')
+  await open(false)
+  assert.ok(await page.isHidden('#rail-ssh'))
+  await open(true)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.waitForSelector('#ssh-start[data-state="connected"]')
+  assert.ok(await page.isDisabled('#rail-ssh'))
+  await page.locator('#recent-start .recent-open').filter({ hasText: 'projects' }).first().click()
+  await page.waitForSelector('#tree .treeRow')
+  const listings = () => page.evaluate(() => window.calls.filter((c) => c.args.op === 'ports').length)
+  const portRequests = (action) =>
+    page.evaluate(
+      (action) =>
+        window.calls
+          .filter((c) => c.cmd === 'ports' && c.args.request.action === action)
+          .map((c) => JSON.parse(JSON.stringify(c.args.request))),
+      action,
+    )
+  const forwards = () =>
+    page.locator('.port-row').evaluateAll((rows) =>
+      rows.map((row) => {
+        const text = (name) => row.querySelector(name)?.textContent ?? ''
+        return [row.dataset.state, text('.port-mode'), text('.port-route'), text('.port-note')].join('|')
+      }),
+    )
+  const candidates = () => page.locator('.port-found > span:first-child').allTextContents()
+  const checked = () => page.locator('#ports-summary').getByText('Checked at', { exact: false }).waitFor()
+  assert.equal(await listings(), 0)
+  await page.click('#rail-ssh')
+  await checked()
+  // Skip a port that the host's own loopback cannot reach.
+  assert.deepEqual(await candidates(), ['3000', '5173', '8080', '22'])
+  assert.equal(await page.locator('.port-found').getByText('Other user').count(), 1)
+  await capture('ssh-panel')
+  await page.locator('.port-found').getByText('3000').click()
+  await page.locator('.port-row').waitFor()
+  assert.deepEqual(await forwards(), ['open|L|3000 → 127.0.0.1:3000|'])
+  assert.deepEqual(await portRequests('open'), [{ action: 'open', mode: 'L', host: 3000 }])
+  assert.deepEqual(await candidates(), ['5173', '8080', '22'])
+  await page.click('.port-row [title="Copy Address"]')
+  assert.equal(await clipboard(), '127.0.0.1:3000')
+  await page.click('button.port-route')
+  assert.equal((await portRequests('visit')).length, 1)
+  // Only opening the panel and an explicit refresh ask the host again.
+  assert.equal(await listings(), 1)
+  await page.click('#ports-refresh')
+  await checked()
+  await page.click('#rail-ssh')
+  await page.click('#rail-ssh')
+  await checked()
+  await page.keyboard.press('F5')
+  await checked()
+  assert.equal(await listings(), 4)
+
+  await page.click('#port-add')
+  await page.click('#port-r')
+  assert.equal(await page.textContent('#port-from-label'), 'Port on this computer')
+  assert.match(await page.textContent('#port-hint'), /Anyone signed in to rpi/)
+  await page.fill('#port-from', '70000')
+  await page.click('#port-submit')
+  assert.equal((await portRequests('open')).length, 1)
+  await page.fill('#port-from', '7000')
+  await page.fill('#port-to', '9000')
+  await capture('ssh-share')
+  await page.click('#port-submit')
+  await page.waitForFunction(() => !document.querySelector('#port-submit').disabled)
+  // The user declined the native question. Keep the form and add nothing.
+  assert.equal(await page.inputValue('#port-from'), '7000')
+  assert.equal((await forwards()).length, 1)
+  await page.evaluate(() => (window.sharePort = true))
+  await page.press('#port-to', 'Enter')
+  await page.waitForSelector('#port-form', { state: 'hidden' })
+  assert.deepEqual((await portRequests('open')).at(-1), {
+    action: 'open',
+    mode: 'R',
+    host: 9000,
+    local: 7000,
+  })
+  assert.deepEqual((await forwards())[1], 'open|R|7000 → 127.0.0.1:9000|')
+  assert.equal(await page.locator('.port-row[data-mode="R"] button.port-route').count(), 0)
+  await page.click('#port-add')
+  assert.equal(await page.getAttribute('#port-l', 'aria-pressed'), 'true')
+  await page.evaluate(() => (window.refusePort = 'Port 4000 is in use on this computer.'))
+  await page.fill('#port-from', '5432')
+  await page.fill('#port-to', '4000')
+  await page.press('#port-to', 'Enter')
+  await page.locator('#message').getByText('Port 4000 is in use').waitFor()
+  assert.equal(await page.inputValue('#port-to'), '4000')
+  await page.click('#port-add')
+
+  await page.evaluate(() => {
+    Object.assign(window.ports[0], { open: false, note: 'The SSH connection for this port closed.' })
+    window.notice({ action: 'ports', ports: structuredClone(window.ports) })
+  })
+  assert.equal(
+    (await forwards())[0],
+    'failed|L|3000 → 127.0.0.1:3000|The SSH connection for this port closed.',
+  )
+  await capture('ssh-ports')
+  await page.click('.port-row [title="Try Again"]')
+  await page.waitForSelector('.port-row[data-state="failed"]', { state: 'detached' })
+  await page.evaluate(() => window.emit('disconnected', 'Interrupted'))
+  await page.waitForSelector('#ssh-panel[data-state="offline"]')
+  const closed = (await forwards()).map((row) => row.split('|')[0])
+  assert.deepEqual(closed, ['waiting', 'waiting'])
+  assert.ok(await page.isDisabled('#port-add'))
+  assert.equal(await page.textContent('#ssh-link'), 'Reconnect')
+  await page.click('#ssh-link')
+  await page.waitForSelector('#ssh-panel[data-state="connected"]')
+  await page.waitForFunction(() => document.querySelectorAll('.port-row[data-state="open"]').length === 2)
+  assert.equal((await portRequests('pause')).length, 1)
+  await page.selectOption('#ssh-keep', '28800')
+  await page.locator('#message').getByText('kept for 8 hours', { exact: false }).waitFor()
+  await page.evaluate(() => (window.refusePorts = 'unknown operation "ports"'))
+  await page.click('#ports-refresh')
+  await page.locator('#ports-summary').getByText('Update the remote service', { exact: false }).waitFor()
+  await page.click('.port-row[data-mode="R"] [title^="Close Port"]')
+  await page.waitForFunction(() => document.querySelectorAll('.port-row').length === 1)
+  await palette('forward a port')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('#port-form')
+  console.log('SSH ports opened, shared, failed, closed and resumed only on request')
   assert.deepEqual(errors, [])
   console.log('Settings, recent items, SSH browsing, file operations and transfer controls passed')
 } catch (error) {

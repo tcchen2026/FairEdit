@@ -7,6 +7,7 @@ import './workspace.css'
 import './settings.css'
 import './preview.css'
 import './diff.css'
+import './ports.css'
 
 window.addEventListener('unhandledrejection', (event) => {
   const err = event.reason
@@ -25,5 +26,6 @@ try {
   void win.ready(
     () => (app ? app.quit() : win.destroy()),
     (root, file) => app?.revealFile(root, file),
+    (ports) => app?.ports.update(ports),
   )
 }

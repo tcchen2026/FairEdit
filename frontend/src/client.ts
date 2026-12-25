@@ -158,6 +158,24 @@ export async function selectWorkspace(
   }
   return ws
 }
+export type PortMode = 'L' | 'R'
+export type Port = {
+  id: number
+  mode: PortMode
+  host: number
+  local: number
+  open: boolean
+  note: string
+}
+export type PortRequest =
+  | { action: 'open'; mode: PortMode; host: number; local?: number }
+  | { action: 'close' | 'visit'; id: number }
+  | { action: 'pause' | 'resume' }
+// Every reply replaces the whole list for this window.
+export function changePorts(request: PortRequest) {
+  return invoke<Port[]>('ports', { session: active, request })
+}
+
 export type Direction = 'upload' | 'download'
 export type Progress = { done: number; total: number }
 export function startTransfer(direction: Direction, path: string, update: (value: Progress) => void) {

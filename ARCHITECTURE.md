@@ -1,6 +1,6 @@
 # FairEdit architecture
 
-The Windows, macOS and Linux desktops open a file or directory locally or over SSH. The remote workspace host runs Linux. The current build supports browsing, recent files and folders, workspace file operations, single-file transfers, search, Git status and history, Monaco editing, read-only large and binary views, passive Markdown and raster previews, and an integrated terminal. The workspace daemon can retain a remote shell through transport loss. It has no plugin system.
+The Windows, macOS and Linux desktops open a file or directory locally or over SSH. The remote workspace host runs Linux. The current build supports browsing, recent files and folders, workspace file operations, single-file transfers, search, Git status and history, Monaco editing, read-only large and binary views, passive Markdown and raster previews, forwarded TCP ports, and an integrated terminal. The workspace daemon can retain a remote shell through transport loss. It has no plugin system.
 
 The [user guide](GUIDE.md) and [measurements](docs/measurements.md) describe the tested build. The design sections also cover longer-term goals such as durable save recovery, region editing, scheduling and a host-side terminal screen model. These remain future work.
 
@@ -111,10 +111,10 @@ Ship the native backend next to the desktop executable. A single solid XZ stream
 
 Assume a hostile host can replace its copy of `faird`, invent any reply, stall, or misreport a successful save. The desktop must enforce its own policy even if the peer ignores every rule. Viewing remote data inevitably consumes local memory, CPU and bandwidth. The goal is to bound those costs and deny the peer authority over local files, credentials, processes and settings.
 
-- **Separate grants.** A remote window has a private WebView, a fixed SSH target and no local workspace or terminal grant. Its only local transition opens a blank window without path or command arguments. Explicit transfers require a native file dialog. Native code refuses other SSH targets, window labels and local paths from a remote window. Its [Tauri capabilities](https://v2.tauri.app/security/capabilities/) omit general filesystem, shell, event and window-control APIs. Windows share the Rust process, so a crash or compromise of that process can affect every window.
+- **Separate grants.** A remote window has a private WebView, a fixed SSH target and no local workspace or terminal grant. Its only local transition opens a blank window without path or command arguments. Explicit transfers require a native file dialog. Sharing a local port with the host requires a native question. Native code refuses other SSH targets, window labels and local paths from a remote window. Its [Tauri capabilities](https://v2.tauri.app/security/capabilities/) omit general filesystem, shell, event and window-control APIs. Windows share the Rust process, so a crash or compromise of that process can affect every window.
 - **Bind requests to the caller.** The desktop chooses the connection from the calling window. The peer can only reply to outstanding requests, including explicit subscriptions. A returned path, URI, request ID or file handle cannot select a different endpoint. Disconnect revokes all connection handles. A reattached workspace issues fresh handles after authorization. A failed remote operation never falls back to a local path.
 - **Treat content as data.** Render filenames, search snippets, diagnostics and Git output as text. Make control characters visible in labels. Disable automatic links, active web content, project scripts and repository-supplied settings. Ship Monaco, the terminal component, language definitions and workers with the application. Omit the extension host, marketplace and dynamic plugin loader.
-- **Constrain SSH.** Verify host keys, block unexpected changes, and disable agent, X11 and port forwarding. Avoid shared control connections and peer-selected proxy commands. See [OpenSSH client configuration](https://man.openbsd.org/ssh_config).
+- **Constrain SSH.** Verify host keys, block unexpected changes, and disable agent and X11 forwarding. Clear every port forward from workspace connections. Only a [port that the user opens](#forwarded-ports) gets a connection that keeps one. Avoid shared control connections and peer-selected proxy commands. See [OpenSSH client configuration](https://man.openbsd.org/ssh_config).
 - **Enforce grants at open and save.** Bind handles to the session, authorized root and access mode. Keep raw names separate from display labels. Resolve paths relative to open directory handles. Skip symlinks, devices and pipes by default. The implementation uses Go's `os.Root`, regular-file checks, nonblocking opens, final-component no-follow checks and identity comparison. Other platforms need equivalent checks. A single-file save may need narrow authority to create and replace a sibling temporary file. Refuse replacement if that authority cannot be safely provided.
 
 ### Workspace WebView policy
@@ -176,6 +176,23 @@ The client sends a heartbeat every 12 seconds. The daemon allows a 60-second rea
 
 The server clock starts when the server detects detachment. A lost network may take a heartbeat timeout to detect. Advertise the retention policy on connection. If [logout policy](https://man7.org/linux/man-pages/man5/logind.conf.5.html) kills session processes, a detached process alone cannot guarantee survival. Use an approved user service with sufficient lifetime where available. Report limited persistence otherwise. Never change login policy automatically. Host reboot, daemon failure and the shell exiting can end a terminal early.
 
+### Forwarded ports
+
+A forwarded port connects programs on the user's computer and the host, so only the user opens one. [Native code](src-tauri/src/ports.rs) owns the list for each window. The WebView sends a direction and port numbers. It cannot name an address, a host or an SSH option.
+
+| Direction | Listens on | Connects to | Consent |
+| --- | --- | --- | --- |
+| **L** | `127.0.0.1` on this computer | `localhost` on the host | An action in the SSH panel |
+| **R** | `127.0.0.1` on the host | `localhost` on this computer | A native question for each new port |
+
+- **Separate connections.** Each port runs its own OpenSSH process, so bulk traffic stays out of the workspace stream. A fixed remote command prints a marker once the port is listening and ends when the desktop closes its input. A window holds up to 16 ports.
+- **Existing configuration.** OpenSSH clears either every forward or none. Read the resolved configuration first and refuse to start if it contains a forward. Otherwise an unrelated port could open without the user asking.
+- **Loopback on the host.** A server with [`GatewayPorts yes`](https://man.openbsd.org/sshd_config#GatewayPorts) replaces the requested address with every interface. After opening R, read the host's listening sockets and close the port unless it uses `127.0.0.1`. The host's network can reach the port during that check.
+- **Lifetime.** Ports close when the window closes, loses its session or switches to a single file. A reconnect restores the approved list without asking again. Stop the process explicitly, because OpenSSH outlives its command while a forwarded connection is open.
+- **Discovery.** The [workspace service](faird/ports_linux.go) reads listening sockets from the kernel without connecting to them. The panel asks when it opens, after a reconnect or on an explicit refresh. It never polls. A listed port is only a suggestion.
+
+Any program on the listening side can use an open port. Browsers share cookies between all ports of `127.0.0.1`, so a page from a hostile host can read cookies that another service set there.
+
 ### Terminal ownership and screen recovery
 
 Use [xterm.js](https://github.com/xtermjs/xterm.js) as a bundled terminal component. Unix hosts use a PTY. Local Windows sessions use [ConPTY](https://learn.microsoft.com/en-us/windows/console/creating-a-pseudoconsole-session) and the system command processor. Input and output use separate pipes, and closing the console runs independently of output draining. **Open Terminal** explicitly opens a shell on the selected workspace host. The service caps a session at six PTYs. The desktop reserves one slot for an independent bottom panel and allows five terminal tabs alongside files. Each tab owns a separate xterm instance, stream position and input queue. A hidden terminal remains mounted and keeps its last useful dimensions. The workspace process retains the PTY master and continues draining output during a disconnect. The shell keeps its working directory, environment and foreground job. **Hide Panel** leaves terminals running. **End Terminal** closes that terminal only.
@@ -196,6 +213,7 @@ Send operations to the machine holding the files. A directory search takes one r
 | Terminal | `termStart`, `termResume`, `termInput`, `termAck`, `termResize`, `termClose` | Shell identity, sequenced output and exit notifications |
 | Select a remote root | `browse` | A bounded page or an explicit file selection before attachment |
 | Browse | `list`, `release`, `watch` | A page of entries, cursor, paused watches or change notifications |
+| List host ports | `ports` | Up to 256 listening TCP addresses for the SSH panel |
 | Settings | `readSettings`, `saveSettings` | Account or folder overrides, directory key and revision through the native settings command |
 | Change entries | `create`, `mkdir`, `inspectEntry`, `rename`, `delete` | Entry type, confirmation version and count or operation result |
 | Upload | `uploadBegin`, `uploadWrite`, `uploadFinish`, `uploadCancel` | Native-only acknowledgments for one temporary file per SSH connection |

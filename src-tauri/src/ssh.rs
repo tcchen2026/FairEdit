@@ -16,6 +16,10 @@ use std::{
 const PROBE: &str = include_str!("probe.sh");
 const INSTALL: &str = include_str!("install.sh");
 const BRIDGE: &str = "exec \"$HOME/.fairedit/faird\" --bridge";
+// OpenSSH starts this only once the requested port is listening. It lasts
+// until the desktop closes its input.
+const FORWARD: &str = "exec /bin/sh -c 'echo FEF1; exec cat >/dev/null'";
+pub const FORWARDING: &[u8] = b"FEF1";
 
 #[derive(Clone, Default)]
 pub struct Cancellation(Arc<AtomicBool>);
@@ -140,6 +144,13 @@ fn platform(data: &str) -> Option<String> {
     Some(format!("{os} {arch}"))
 }
 
+fn lists_forwards(config: &str) -> bool {
+    let keys = ["localforward ", "remoteforward ", "dynamicforward "];
+    config
+        .lines()
+        .any(|line| keys.iter().any(|key| line.starts_with(key)))
+}
+
 fn probe_result(data: &str) -> Result<Probe<'_>, String> {
     let fields: Vec<_> = data.split_whitespace().collect();
     let ["FE1", arch, previous, label] = fields.as_slice() else {
@@ -195,6 +206,12 @@ impl Target {
     }
 
     fn command(&self) -> Result<Command, String> {
+        let mut command = self.client()?;
+        command.arg("-oClearAllForwardings=yes");
+        Ok(command)
+    }
+
+    fn client(&self) -> Result<Command, String> {
         #[cfg(windows)]
         let ssh = {
             use std::os::windows::ffi::OsStringExt;
@@ -221,7 +238,6 @@ impl Target {
             "-oUpdateHostKeys=no",
             "-oForwardAgent=no",
             "-oForwardX11=no",
-            "-oClearAllForwardings=yes",
             "-oTunnel=no",
             "-oPermitLocalCommand=no",
             "-oRemoteCommand=none",
@@ -242,6 +258,56 @@ impl Target {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Cannot start OpenSSH: {e}"))
+    }
+
+    // OpenSSH clears either every forward or none. This connection keeps the
+    // requested port, so check configures_ports before starting it.
+    pub fn forward(&self, route: &[String; 2]) -> Result<Child, String> {
+        self.client()?
+            .args([
+                "-oClearAllForwardings=no",
+                "-oExitOnForwardFailure=yes",
+                "-oGatewayPorts=no",
+                "-oLogLevel=INFO",
+            ])
+            .args(route)
+            .arg("--")
+            .arg(&self.host)
+            .arg(FORWARD)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Cannot start OpenSSH: {e}"))
+    }
+
+    // Print the resolved configuration without connecting to the host.
+    pub fn configures_ports(&self) -> Result<bool, String> {
+        let mut child = self
+            .client()?
+            .args(["-G", "--"])
+            .arg(&self.host)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Cannot start OpenSSH: {e}"))?;
+        let output = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            let mut data = String::new();
+            if output.take(256 << 10).read_to_string(&mut data).is_ok() {
+                let _ = tx.send(data);
+            }
+        });
+        let config = rx.recv_timeout(Duration::from_secs(5));
+        let _ = child.kill();
+        let _ = child.wait();
+        config
+            .ok()
+            .filter(|text| text.lines().any(|line| line.starts_with("hostname ")))
+            .map(|text| lists_forwards(&text))
+            .ok_or_else(|| "Cannot read the SSH configuration for this host.".into())
     }
 
     // Read and write concurrently with the deadline. A silent or excessively
@@ -378,6 +444,31 @@ mod tests {
             assert!(Target::new(host.into(), "~".into(), false).is_err())
         }
     }
+    #[test]
+    fn only_a_forwarding_connection_keeps_its_ports() {
+        let target = Target::new("host".into(), "".into(), false).unwrap();
+        let args = |command: Command| -> Vec<String> {
+            let args = command.get_args();
+            args.map(|a| a.to_string_lossy().into_owned()).collect()
+        };
+        let clear = |list: &[String]| {
+            let options = list.iter().filter(|a| a.contains("ClearAllForwardings"));
+            options.cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(
+            clear(&args(target.command().unwrap())),
+            ["-oClearAllForwardings=yes"]
+        );
+        // The caller decides, because OpenSSH honours the first value.
+        assert!(clear(&args(target.client().unwrap())).is_empty());
+        assert!(lists_forwards(
+            "user pi\nremoteforward 9000 [localhost]:9000\n"
+        ));
+        assert!(!lists_forwards(
+            "clearallforwardings no\npermitremoteopen any\n"
+        ));
+    }
+
     #[test]
     fn remote_selection_is_bounded() {
         let missing = probe_result("FE1 arm64 missing -\n").unwrap();

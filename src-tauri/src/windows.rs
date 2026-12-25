@@ -61,6 +61,7 @@ fn permission(kind: PermissionKind) -> PermissionResponse {
 pub enum Notice {
     Close,
     OpenFile { root: String, file: String },
+    Ports { ports: serde_json::Value },
 }
 
 struct Entry {
@@ -184,6 +185,8 @@ impl Windows {
             tauri::async_runtime::spawn_blocking(move || remove_profile(&path));
         }
         drop(live);
+        // The process can exit before the next task runs. Stop SSH now.
+        desktop.ports.clear();
         // Dropping an IPC channel can call back into Wry. Never do that
         // while the main thread is removing the native window.
         tauri::async_runtime::spawn_blocking(move || desktop.close());
@@ -278,6 +281,12 @@ fn remove_profile(path: &std::path::Path) {
 // Tauri supplies the calling webview. No command accepts a destination label
 // or looks up the focused window to decide which workspace to use.
 pub(crate) struct Caller(Arc<Desktop>);
+
+impl Caller {
+    pub fn shared(&self) -> Arc<Desktop> {
+        self.0.clone()
+    }
+}
 
 impl Deref for Caller {
     type Target = Desktop;

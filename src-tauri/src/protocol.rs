@@ -130,6 +130,16 @@ fn document(v: &Value) -> bool {
     }
 }
 
+fn listener(v: &Value) -> bool {
+    keys(v, &["port", "address", "own"])
+        && number(&v["port"], u16::MAX.into())
+        && v["port"] != 0
+        && v["own"].is_boolean()
+        && v["address"]
+            .as_str()
+            .is_some_and(|s| s.parse::<std::net::IpAddr>().is_ok())
+}
+
 fn git_id(v: &Value) -> bool {
     v.as_str()
         .is_some_and(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
@@ -558,6 +568,14 @@ pub fn reply(op: &str, v: &Value, size: usize) -> bool {
                 && v["id"] != 0
                 && number(&v["sequence"], MAX_SAFE)
         }
+        "ports" => {
+            size <= 32 << 10
+                && keys(v, &["ports", "partial"])
+                && v["partial"].is_boolean()
+                && v["ports"]
+                    .as_array()
+                    .is_some_and(|items| items.len() <= 256 && items.iter().all(listener))
+        }
         "setRetention" => v.as_u64().is_some_and(valid_retention),
         "ping" | "detach" | "endSession" => v == true,
         "uploadBegin" | "uploadWrite" | "uploadFinish" | "uploadCancel" | "release" | "create"
@@ -621,6 +639,28 @@ mod tests {
         page["entries"] = json!([]);
         page["dir"] = json!("relative");
         assert!(!reply("browse", &page, 256));
+    }
+
+    #[test]
+    fn host_ports_are_numbers_with_literal_addresses() {
+        let item = json!({"port":3000,"address":"127.0.0.1","own":true});
+        let mut list = json!({"ports":[item],"partial":false});
+        assert!(reply("ports", &list, 256));
+        for (key, bad) in [
+            ("port", json!(0)),
+            ("port", json!(65536)),
+            ("port", json!("3000")),
+            ("address", json!("localhost")),
+            ("address", json!("127.0.0.1:80")),
+            ("own", json!(null)),
+            ("command", json!("node")),
+        ] {
+            let mut broken = list.clone();
+            broken["ports"][0][key] = bad;
+            assert!(!reply("ports", &broken, 256), "{broken}");
+        }
+        list["ports"] = json!(vec![item; 257]);
+        assert!(!reply("ports", &list, 256));
     }
 
     #[test]

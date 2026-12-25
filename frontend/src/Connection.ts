@@ -57,6 +57,11 @@ export class Connection {
     action('back-local', () => this.local())
     action('remote-open', () => this.browse())
     action('remote-local', () => this.local())
+    const keep = byId<HTMLSelectElement>('ssh-keep')
+    for (const [seconds, text] of durations) keep.add(new Option(text, String(seconds)))
+    keep.onchange = () => this.setRetention(Number(keep.value))
+    action('ssh-link', () => (this.attached ? this.detach() : this.retryNow()))
+    action('ssh-update', () => this.updateService())
     this.dialog.onsubmit = (event) => {
       event.preventDefault()
       this.dialog.close()
@@ -91,7 +96,8 @@ export class Connection {
     void this.recent.refresh()
     byId('welcome').classList.add('remote-home')
     byId('ssh-start').hidden = false
-    byId('ssh-name').textContent = endpoint.host
+    byId('ssh-name').textContent = byId('ssh-panel-host').textContent = endpoint.host
+    byId('rail-ssh').hidden = false
     byId('remote-open').hidden = false
     byId('remote-local').hidden = false
     byId('endpoint-name').textContent = 'SSH: ' + endpoint.host
@@ -224,6 +230,7 @@ export class Connection {
         )
     } finally {
       this.changingRetention = false
+      this.controls()
     }
   }
 
@@ -231,6 +238,7 @@ export class Connection {
     const ws = this.current
     if (!ws || !this.attached || this.updating || this.closing) return
     this.updating = true
+    this.controls()
     report('Checking the remote service on ' + this.remote + '…')
     try {
       const changed = await rpc<boolean>('updateRemoteService')
@@ -250,6 +258,7 @@ export class Connection {
       if (ws === this.current) report(e)
     } finally {
       this.updating = false
+      this.controls()
     }
   }
 
@@ -307,10 +316,24 @@ export class Connection {
     byId('version-note').hidden = false
     this.noteTimer = window.setTimeout(() => this.dismissNotice(), 10000)
   }
+  private controls() {
+    const keep = byId<HTMLSelectElement>('ssh-keep')
+    keep.value = String(this.retention)
+    keep.disabled = !this.attached || this.changingRetention
+    const link = byId<HTMLButtonElement>('ssh-link')
+    link.textContent = this.attached ? 'Disconnect' : 'Reconnect'
+    link.title = this.attached ? 'Disconnect & Keep Session' : 'Reconnect'
+    link.disabled = !this.attached && this.connecting
+    const update = byId<HTMLButtonElement>('ssh-update')
+    update.textContent = this.updating ? 'Updating…' : 'Update Service'
+    update.disabled = !this.attached || this.updating
+  }
   private status(message = '') {
     const host = this.remote!
     const state = this.connected ? 'connected' : this.connecting ? 'connecting' : 'offline'
-    this.button.dataset.state = state
+    this.button.dataset.state = byId('ssh-panel').dataset.state = state
+    byId('ssh-panel-state').textContent = state[0].toUpperCase() + state.slice(1)
+    this.controls()
     const title = host + ' · ' + (this.connected ? 'Remote connection options' : 'SSH ' + state)
     const keep = this.current ? '\nKeep for ' + durations.get(this.retention) + ' after disconnect' : ''
     this.button.title = title + keep + (this.builds ? '\n' + this.builds : '')

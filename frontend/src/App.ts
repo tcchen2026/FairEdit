@@ -10,6 +10,7 @@ import { FileActions } from './FileActions'
 import { Explorer } from './Explorer'
 import { GitView } from './Git'
 import { bindMenus, Item } from './Menu'
+import { PortsView } from './Ports'
 import { SearchView } from './Search'
 import { Tabs } from './Tabs'
 import { Settings } from './Settings'
@@ -30,7 +31,12 @@ const encodings = [
   'KOI8-R',
   'Binary',
 ]
-const panels = { Explorer: 'explorer', Search: 'search-panel', 'Source Control': 'git-panel' }
+const panels = {
+  Explorer: 'explorer',
+  Search: 'search-panel',
+  'Source Control': 'git-panel',
+  SSH: 'ssh-panel',
+}
 type Panel = keyof typeof panels
 
 export class App {
@@ -82,6 +88,7 @@ export class App {
     },
   )
   private search = new SearchView((path, loc) => this.tabs.open(path, loc))
+  readonly ports = new PortsView()
 
   private settings = new Settings((values) => {
     this.switchTheme(values['workbench.colorTheme'] ?? this.defaultTheme)
@@ -98,6 +105,7 @@ export class App {
     () => {
       this.palette.close()
       this.terminal.suspend()
+      this.ports.suspend()
       this.search.stop()
       this.git.reset(false)
     },
@@ -195,6 +203,7 @@ export class App {
       button.setAttribute('aria-pressed', String(active))
     }
     if (!this.side.hidden && panel === 'Search') this.search.focus()
+    if (!this.side.hidden && panel === 'SSH') void this.ports.refresh()
     this.explorer.watch()
   }
   private startSearch(kind: 'name' | 'text' | 'hex') {
@@ -213,6 +222,7 @@ export class App {
     if (this.folder) {
       if (this.panel === 'Search' && !this.side.hidden) void this.search.refresh()
       else void rpc('clearSearchCache').catch(report)
+      if (this.panel === 'SSH' && !this.side.hidden) void this.ports.refresh()
     }
     this.explorer.refresh()
     void this.git.refresh()
@@ -311,6 +321,7 @@ export class App {
       void this.tabs.checkDisk()
       if (next.resumed) void this.terminal.resume()
       else this.terminal.reset()
+      void this.ports.attach(next.remote, this.folder)
       if (this.panel === 'Search' && this.folder && !this.side.hidden) void this.search.refresh()
       return
     }
@@ -322,6 +333,7 @@ export class App {
     this.explorer.setWorkspace(next)
     this.git.reset(this.folder)
     this.showPanel('Explorer')
+    void this.ports.attach(next.remote, this.folder)
     byId('workspace-name').textContent = label(next.only || next.name) + host
     byId('quick').title = this.folder ? label(next.root) : 'Open Folder'
     byId('welcome-label').textContent = next.remote
@@ -339,7 +351,7 @@ export class App {
       ['Go', this.items('Go')],
       ['Edit', this.terminal.focusedEdits() ?? this.items('Edit')],
       ['Terminal', this.items('Terminal', true)],
-      ['SSH', this.connection.menu(true)],
+      ['SSH', [...this.connection.menu(true), ...this.ports.commands(() => this.showPanel('SSH'))]],
       ['Tab', this.tabs.tabCommands()],
       ['Editor', this.tabs.editorCommands()],
       ['Git', this.git.commands(() => this.showPanel('Source Control'))],
@@ -421,6 +433,9 @@ export class App {
           ['Explorer', () => this.showPanel('Explorer'), 'Ctrl+Shift+E'],
           ['Search', () => this.startSearch('text'), 'Ctrl+Shift+F', this.folder && online],
           ['Source Control', () => this.showPanel('Source Control'), 'Ctrl+Shift+G', this.folder],
+          ...(this.connection.remote && !palette
+            ? [['SSH', () => this.showPanel('SSH'), '', this.folder] as Item]
+            : []),
           ['Toggle Sidebar', () => this.showPanel(this.panel, true), 'Ctrl+B'],
           ['Refresh Explorer', () => this.refresh(), 'F5', this.folder && online],
           ['Toggle Preview', () => this.tabs.togglePreview(), 'Ctrl+Shift+V', this.tabs.canPreview],

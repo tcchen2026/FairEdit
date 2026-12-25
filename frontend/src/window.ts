@@ -1,14 +1,19 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
+import type { Port } from './client'
 
 // Native code always acts on the calling window. There is no target label.
 const control = (action: string, title?: string) => invoke<void>('window_action', { action, title })
-type Notice = { action: 'close' } | { action: 'openFile'; root: string; file: string }
+type Notice =
+  | { action: 'close' }
+  | { action: 'openFile'; root: string; file: string }
+  | { action: 'ports'; ports: Port[] }
 
 export const win = {
-  ready(onClose: () => void, onFile: (root: string, file: string) => void) {
+  ready(onClose: () => void, onFile: (root: string, file: string) => void, onPorts: (ports: Port[]) => void) {
     const notices = new Channel<Notice>()
     notices.onmessage = (msg) => {
       if (msg.action === 'close') onClose()
+      else if (msg.action === 'ports') onPorts(msg.ports)
       else onFile(msg.root, msg.file)
     }
     return invoke<void>('window_ready', { notices })
