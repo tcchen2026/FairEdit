@@ -5,6 +5,7 @@ import { action, byId, element, label, report } from './dom'
 import { TerminalInput } from './terminalInput'
 import { contextMenu, type Item } from './Menu'
 import { copyText, pasteText } from './clipboard'
+import { offeredText } from './terminalClipboard'
 import { maxTerminalTabs, TerminalEvent, TerminalStreams } from './terminalStreams'
 import type { Theme } from './theme'
 
@@ -16,6 +17,14 @@ function colors(theme: Theme) {
   }
 }
 type Shell = { id: number; shell: string; sequence: number }
+
+const mac = navigator.platform.startsWith('Mac')
+const windows = navigator.platform.startsWith('Win')
+const [copyKey, pasteKey] = mac
+  ? ['Cmd+C', 'Cmd+V']
+  : windows
+    ? ['Ctrl+C', 'Ctrl+V']
+    : ['Ctrl+Shift+C', 'Ctrl+Shift+V']
 
 // One persistent xterm and input queue per PTY. Hiding its DOM node must
 // never close the shell, resize it to zero or redirect output to another tab.
@@ -29,6 +38,10 @@ export class TerminalSession {
   private highWater = 0
   private online = false
   private shell = ''
+  private copying = false
+  // Text a program asked to copy. It waits like a selection. Only the user can
+  // move it to the clipboard.
+  private offered = ''
   private input = new TerminalInput((text) => rpc('termInput', { text, terminal: this.id }), report)
   status = 'Starting…'
 
@@ -42,7 +55,10 @@ export class TerminalSession {
     private ended: () => void,
   ) {
     node.tabIndex = -1
+    node.addEventListener('mousedown', this.press, true)
+    node.addEventListener('mousemove', this.hover, true)
     node.addEventListener('contextmenu', this.menu, true)
+    node.addEventListener('copy', this.copy)
     node.setAttribute('role', 'region')
     node.setAttribute('aria-label', title)
     this.observer = new ResizeObserver(() => this.layout())
@@ -59,17 +75,69 @@ export class TerminalSession {
     else this.node.focus({ preventScroll: true })
   }
 
+  // The right button always opens our menu. Hide the press from a program that
+  // tracks the mouse, or one click would act in both places.
+  private press = (e: MouseEvent) => {
+    if (!this.term) return
+    // Option forces a selection while a program has the mouse. A short click
+    // must not reach that program as arrow keys.
+    this.term.options.altClickMovesCursor = this.term.modes.mouseTrackingMode === 'none'
+    if (e.button !== 2 && !(mac && e.button === 0 && e.ctrlKey)) {
+      this.offered = ''
+      return
+    }
+    e.preventDefault()
+    e.stopPropagation()
+  }
+
+  // xterm counts a motion report as input and clears the selection. Hold the
+  // reports back while the user has something to copy.
+  private hover = (e: MouseEvent) => {
+    if (!e.buttons && this.term?.hasSelection()) e.stopPropagation()
+  }
+
   private menu = (e: MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    if (!this.term || (!e.shiftKey && this.term.modes.mouseTrackingMode !== 'none')) return
-    contextMenu(this.editItems(), e.clientX, e.clientY, this.term.textarea ?? this.node)
+    if (this.term) contextMenu(this.editItems(), e.clientX, e.clientY, this.term.textarea ?? this.node)
+  }
+
+  // Cmd+C raises this event even with nothing selected. xterm has already
+  // answered it when the terminal has its own selection.
+  private copy = (e: ClipboardEvent) => {
+    if (e.defaultPrevented || !this.offered) return
+    e.clipboardData?.setData('text/plain', this.offered)
+    e.preventDefault()
+  }
+
+  // Return false to keep a key from xterm. The browser then raises a paste
+  // event without a permission prompt, and xterm still brackets the text.
+  // Cmd+C and Cmd+V already work this way. Compare the key codes xterm uses.
+  private shortcut = (e: KeyboardEvent) => {
+    const term = this.term
+    if (!term || mac || e.type !== 'keydown' || !e.ctrlKey || e.altKey || e.metaKey) return true
+    if (!windows && !e.shiftKey) return true
+    if (e.keyCode === 86) return false
+    if (e.keyCode !== 67) return true
+    if (!e.repeat) {
+      const selected = term.getSelection()
+      // Plain Ctrl+C is also the interrupt key. It takes offered text only from
+      // a program that owns the mouse, and still reaches that program.
+      const offered = e.shiftKey || term.modes.mouseTrackingMode !== 'none' ? this.offered : ''
+      this.copying = !!(selected || offered)
+      void copyText(selected || offered)
+      if (!selected) return true
+      term.clearSelection()
+    } else if (!this.copying) return true
+    // Holding the key must not copy first and then interrupt.
+    e.preventDefault()
+    return false
   }
 
   editItems(): Item[] {
     const term = this.term
     const generation = this.generation
-    const selected = term?.getSelection() ?? ''
+    const selected = term?.getSelection() || this.offered
     const visible = () => this.term === term && !!this.node.clientHeight
     const writable = () => visible() && generation === this.generation && this.online && !disconnected()
     return [
@@ -80,7 +148,7 @@ export class TerminalSession {
           this.focus()
           void copyText(selected)
         },
-        '',
+        copyKey,
         !!selected,
       ],
       [
@@ -90,16 +158,19 @@ export class TerminalSession {
           this.focus()
           void pasteText((text) => {
             if (writable() && this.node.contains(document.activeElement)) term.paste(text)
-          }, 'Ctrl+Shift+V')
+          }, pasteKey)
         },
-        '',
+        pasteKey,
         writable(),
       ],
     ]
   }
 
   close(send: boolean) {
+    this.node.removeEventListener('mousedown', this.press, true)
+    this.node.removeEventListener('mousemove', this.hover, true)
     this.node.removeEventListener('contextmenu', this.menu, true)
+    this.node.removeEventListener('copy', this.copy)
     this.generation++
     this.streams.release(this.id, this.receive, send)
     if (send && this.id) void rpc('termClose', { terminal: this.id }).catch(report)
@@ -168,6 +239,7 @@ export class TerminalSession {
         lineHeight: 1.15,
         cursorBlink: true,
         rightClickSelectsWord: false,
+        macOptionClickForcesSelection: true,
         scrollback: 3000,
         theme: colors(this.theme),
         allowProposedApi: false,
@@ -175,7 +247,14 @@ export class TerminalSession {
         linkHandler: { activate: () => {}, allowNonHttpProtocols: false },
       }))
       // Terminal output has no authority to create links or access the clipboard.
-      for (const osc of [8, 52]) xterm.parser.registerOscHandler(osc, () => true)
+      // A terminal on screen can only offer text for the user to copy.
+      xterm.parser.registerOscHandler(8, () => true)
+      xterm.parser.registerOscHandler(52, (data) => {
+        if (this.node.clientHeight) this.offered = offeredText(data, report) ?? this.offered
+        return true
+      })
+      xterm.onKey(() => (this.offered = ''))
+      xterm.attachCustomKeyEventHandler(this.shortcut)
       xterm.loadAddon((this.fit = new FitAddon()))
       // Importing xterm is asynchronous. Only the surface the user still
       // has focused should take keyboard input when the module finishes.

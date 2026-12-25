@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { TerminalInput } from '../frontend/src/terminalInput.ts'
 import { TerminalStreams } from '../frontend/src/terminalStreams.ts'
+import { offeredText } from '../frontend/src/terminalClipboard.ts'
 
 function delayed() {
   const sent = []
@@ -131,4 +132,18 @@ test('the opening queue has a fixed size and stops when an early exit closes the
   streams.attach(2, receiver)
   assert.equal(seen.length, 9)
   assert.deepEqual(seen.at(-1), { id: 2 })
+})
+
+test('offered text drops control characters, queries and unusable requests', () => {
+  const errors = []
+  const read = (data) => offeredText(data, (msg) => errors.push(msg))
+  const encode = (text) => Buffer.from(text).toString('base64')
+  assert.equal(read('c;' + encode('caf\u00e9\t\u4f60\r\n')), 'caf\u00e9\t\u4f60\r\n')
+  assert.equal(read(';' + encode('no target')), 'no target')
+  assert.equal(read('c;' + encode('ls\x1b[201~\0\x07\x7f\x9b')), 'ls[201~')
+  assert.equal(read('c;?'), undefined)
+  for (const data of ['c;', 'c;!', 'c']) assert.equal(read(data), '')
+  assert.equal(errors.length, 0)
+  assert.equal(read('c;' + 'A'.repeat((1 << 20) + 4)), '')
+  assert.equal(errors.length, 1)
 })

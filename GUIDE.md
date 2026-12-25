@@ -171,7 +171,7 @@ In a connected SSH window, select **Update Remote Service Now** from the Command
 
 ### Remote boundary
 
-Each SSH window has a private WebView and one fixed SSH destination. Native code uses the calling window to select its workspace. All windows share the desktop process. An SSH window cannot start a local workspace or shell. Explicit uploads and downloads each require a native dialog for one local file. Git, search, image decoding and the PTY stay on the chosen host. Local code validates inbound messages, limits their size and blocks WebView navigation, forwarded connections, terminal clipboard commands and automatic link opening. A host can still lie about file contents or saves, send misleading output, exhaust its own resources or cause disconnection. This is application-level isolation. It does not sandbox every OS component. See [the trust model](ARCHITECTURE.md#keep-remote-data-away-from-local-authority).
+Each SSH window has a private WebView and one fixed SSH destination. Native code uses the calling window to select its workspace. All windows share the desktop process. An SSH window cannot start a local workspace or shell. Explicit uploads and downloads each require a native dialog for one local file. Git, search, image decoding and the PTY stay on the chosen host. Local code validates inbound messages, limits their size and blocks WebView navigation, forwarded connections, clipboard access from terminal output and automatic link opening. A host can still lie about file contents or saves, send misleading output, exhaust its own resources or cause disconnection. This is application-level isolation. It does not sandbox every OS component. See [the trust model](ARCHITECTURE.md#keep-remote-data-away-from-local-authority).
 
 ### Transfer a file
 
@@ -247,8 +247,10 @@ Open a folder to start shells on that workspace's host. The terminal icon below 
 - Use **Ctrl+Shift+T**, Shift-click the icon or click the terminal plus button for another shell. Double-click a terminal tab to rename it. Right-click the sidebar icon for a list of sessions.
 - Keep an interactive agent in one tab while working on code in another. **Ctrl+Tab** and **Ctrl+Shift+Tab** switch between files and terminals. Hidden terminals keep running. Closing a terminal tab asks for confirmation. Typing `exit` also ends that shell.
 - **Ctrl+J** shows or hides a separate bottom terminal for debugging beside the editor. Its trash button ends just that shell. Each workspace has room for five terminal tabs and one bottom terminal.
-- Right-click in either terminal for **Copy** and **Paste**. Copy needs a selection. Paste needs a connected, ready shell and happens only when you choose it. If a program handles mouse input, use **Shift+right-click** for the FairEdit menu.
-- On Linux, paste into a terminal with **Ctrl+Shift+V** or **Shift+Insert**. Shell shortcuts such as **Ctrl+W** go to the terminal while it has focus.
+- Right-click in either terminal for **Copy** and **Paste**. Copy needs a selection or text offered by the running program. Paste needs a connected, ready shell and happens only when you choose it. The menu also opens while a program handles mouse input. That program never receives the right button.
+- Copy and paste with **Ctrl+C** and **Ctrl+V** on Windows, **Cmd+C** and **Cmd+V** on macOS, or **Ctrl+Shift+C** and **Ctrl+Shift+V** on Linux. On Windows, **Ctrl+C** still interrupts the program when no terminal text is selected. **Shift+Insert** also pastes on Windows and Linux.
+- Some full-screen programs, such as Claude Code over SSH, handle dragging themselves and offer the selected text to the terminal. FairEdit holds it until you copy it. Typing or clicking in the terminal discards it. Terminal output can neither change nor read your clipboard. To select in the terminal instead, hold **Shift** while you drag, or **Option** on macOS.
+- Shell shortcuts such as **Ctrl+W** go to the terminal while it has focus.
 
 ![Two named terminal tabs and a separate bottom terminal in FairEdit](docs/terminals.png)
 

@@ -257,6 +257,29 @@ def test(temp):
         copied = project / "clipboard.txt"
         wait_for(lambda: copied.exists() and copied.read_text() == "export", "menu paste into terminal")
         print("Terminal context menu paste passed")
+        type_text("printf '\\033[?1000h'; cat > tracked.txt")
+        key("Return")
+        time.sleep(0.2)
+        right_click(window, 620, 635)
+        click(window, 660, 684)  # The program must see the paste and no mouse report.
+        time.sleep(0.15)
+        key("Return", "ctrl+d")
+        tracked = project / "tracked.txt"
+        wait_for(lambda: tracked.exists() and tracked.read_text() == "export\n", "menu paste while tracking the mouse")
+        type_text("printf '\\033[?1000l'")
+        key("Return")
+        print("Terminal context menu stayed private from a program tracking the mouse")
+        type_text("printf '\\033]52;c;b2ZmZXJlZA==\\007'; cat > offered.txt")
+        key("Return")
+        time.sleep(0.2)
+        # Ctrl+Insert raises the same copy event as Cmd+C on macOS.
+        for chord in ("ctrl+shift+v", "ctrl+Insert", "ctrl+shift+v"):
+            key(chord)
+            time.sleep(0.15)
+        key("Return", "ctrl+d")
+        offered = project / "offered.txt"
+        wait_for(lambda: offered.exists() and offered.read_text() == "exportoffered\n", "offered text to wait for a copy")
+        print("Text offered by a terminal program reached the clipboard only after a copy shortcut")
         type_text("value=connected")
         key("Return")
         key("ctrl+j")

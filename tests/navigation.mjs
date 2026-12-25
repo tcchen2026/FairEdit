@@ -22,7 +22,7 @@ async function capture(name) {
     await page.screenshot({ path: path.join(process.env.SCREENSHOTS, name + '.png') })
 }
 
-async function open(remote) {
+async function open(remote, platform = 'Linux x86_64') {
   if (page) await page.close()
   page = await browser.newPage({ viewport: { width: 1150, height: 720 } })
   page.setDefaultTimeout(7000)
@@ -33,7 +33,8 @@ async function open(remote) {
     console.error(error)
   })
   await page.addInitScript(
-    ({ remote }) => {
+    ({ remote, platform }) => {
+      Object.defineProperty(navigator, 'platform', { value: platform })
       let serial = 0
       let shell = 0
       let retention = 1800
@@ -363,7 +364,7 @@ async function open(remote) {
         },
       }
     },
-    { remote },
+    { remote, platform },
   )
   await page.goto('http://127.0.0.1:' + server.httpServer.address().port)
   await page.waitForSelector('#recent-start .recent-row')
@@ -725,13 +726,12 @@ try {
   assert.ok((await clipboard()).startsWith('shell-3'))
   await page.evaluate(() => window.pty(3, '\x1b[?1000htracking\r\n'))
   await activeTerminal().getByText('tracking', { exact: true }).waitFor()
+  await setClipboard('while tracking')
+  const beforeTracking = (await inputs()).length
   await activeTerminal().locator('.xterm-screen').click({ button: 'right' })
-  assert.ok(await popup().isHidden())
-  await activeTerminal()
-    .locator('.xterm-screen')
-    .click({ button: 'right', modifiers: ['Shift'] })
-  await popup().waitFor()
-  await page.keyboard.press('Escape')
+  await choice('Paste').click()
+  await waitForInput('\x1b[200~while tracking\x1b[201~')
+  assert.equal((await inputs()).length, beforeTracking + 1)
   await page.evaluate(() => window.pty(3, '\x1b[?1000l'))
   console.log('Explicit terminal copy and paste, independent destinations and mouse tracking passed')
   await page.locator('.terminal-tab.active').dblclick()
@@ -1428,6 +1428,88 @@ try {
     /unsaved/,
   )
   console.log('Checked ownership before prompting and retained edits on cancellation and redirection')
+  // A full-screen program can own the mouse and offer text through OSC 52. Only
+  // the user's copy and paste actions may touch the clipboard.
+  for (const [platform, force, copy, paste] of [
+    ['Win32', 'Shift', ['Control', 'c'], 'Control+v'],
+    ['Linux x86_64', 'Shift', ['Control', 'Shift', 'c'], 'Control+Shift+v'],
+    ['MacIntel', 'Alt'],
+  ]) {
+    await open(false, platform)
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.locator('#recent-start .recent-open').filter({ hasText: '/work/fairedit' }).first().click()
+    await page.waitForSelector('#tree .treeRow')
+    await page.keyboard.press('Control+j')
+    await page.locator('#pty').getByText('shell-1 ready').waitFor()
+    const show = (text) => page.evaluate((text) => window.pty(1, text), text)
+    await show('\x1b[?1049h\x1b[?1003h\x1b[?1006h\x1b[?2004h\x1b[Hagent output\x1b[9;30H')
+    await page.locator('#pty').getByText('agent output').waitFor()
+    const { x, y } = await page.locator('#pty .xterm-screen').boundingBox()
+    // Everything the program has received so far, apart from pointer motion.
+    let log = ''
+    const received = (text) =>
+      page.waitForFunction(
+        (log) =>
+          window.calls
+            .filter((c) => c.args.op === 'termInput')
+            .map((c) => c.args.args.text)
+            .join('')
+            .replace(/\x1b\[<(35|39|43|51);\d+;\d+M/g, '') === log,
+        (log += text),
+      )
+    const useMenu = async (name) => {
+      await page.mouse.click(x + 200, y + 40, { button: 'right' })
+      await choice(name).click()
+    }
+    const copyKeys = async () => {
+      if (!copy) return useMenu('Copy')
+      // A held key repeats. It must not copy first and then interrupt.
+      for (const key of [...copy, 'c', 'c']) await page.keyboard.down(key)
+      for (const key of copy.toReversed()) await page.keyboard.up(key)
+    }
+    await setClipboard(platform)
+    await (paste ? page.keyboard.press(paste) : useMenu('Paste'))
+    await received('\x1b[200~' + platform + '\x1b[201~')
+
+    await page.keyboard.down(force)
+    await page.mouse.click(x + 60, y + 40)
+    await page.mouse.dblclick(x + 10, y + 8)
+    await page.keyboard.up(force)
+    await page.mouse.move(x + 90, y + 60, { steps: 3 })
+    await copyKeys()
+    assert.equal(await clipboard(), 'agent')
+    await received('')
+    await page.keyboard.press('Control+c')
+    await received('\x03')
+
+    const offer = async (text) => {
+      await setClipboard('mine')
+      await show('\x1b]52;c;' + btoa(text) + '\x07\x1b]52;c;?\x07')
+      await received('')
+      assert.equal(await clipboard(), 'mine')
+    }
+    await offer('offered')
+    await copyKeys()
+    assert.equal(await clipboard(), 'offered')
+    // Windows shares this key with the interrupt, which output must not block.
+    await received(platform === 'Win32' ? '\x03' : '')
+    await offer('from the menu')
+    await useMenu('Copy')
+    assert.equal(await clipboard(), 'from the menu')
+    await offer('stale')
+    await page.keyboard.press('x')
+    await received('x')
+    await page.mouse.click(x + 200, y + 40, { button: 'right' })
+    assert.ok(await choice('Copy').isDisabled())
+    await page.keyboard.press('Escape')
+    // Without mouse tracking, plain Ctrl+C only interrupts.
+    await show('\x1b[?1003l')
+    await offer('unwanted')
+    await page.keyboard.press('Control+c')
+    await received('\x03')
+    assert.equal(await clipboard(), 'mine')
+  }
+  console.log('Each desktop copied selected and offered text only when the user asked')
   assert.deepEqual(errors, [])
   console.log('Settings, recent items, SSH browsing, file operations and transfer controls passed')
 } catch (error) {
