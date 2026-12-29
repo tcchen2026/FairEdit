@@ -1,20 +1,27 @@
 //! Only the local desktop can write User settings. A remote connection may
 //! supply bounded display preferences for its own window, never local paths.
-use crate::{Caller, Reply};
+use crate::backend::{Backend, Reply};
+#[cfg(not(target_os = "ios"))]
+use crate::Caller;
 use serde::Deserialize;
 use serde_json::{json, Value};
+#[cfg(not(target_os = "ios"))]
 use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+#[cfg(not(target_os = "ios"))]
 use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Read, Write},
-    path::PathBuf,
 };
+#[cfg(not(target_os = "ios"))]
 use tauri::State;
 
+#[cfg(not(target_os = "ios"))]
 const MAX_BYTES: u64 = 16 << 10;
 const CHANGED: &str = "Settings changed on disk. Reopen Settings before saving.";
 const BAD_FILE: &str =
     "Choose a regular settings file containing a UTF-8 JSON object up to 16 KiB.";
+#[cfg(not(target_os = "ios"))]
 const WRITE_FAILED: &str = "Could not save User settings.";
 
 pub struct Settings(pub PathBuf);
@@ -48,6 +55,7 @@ fn check(values: &Value) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(target_os = "ios"))]
 fn revision(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
@@ -69,6 +77,7 @@ fn valid_key(s: &str) -> bool {
 }
 
 impl Settings {
+    #[cfg(not(target_os = "ios"))]
     fn read(&self) -> Result<(Value, String), String> {
         let file = self.0.join("settings.json");
         for path in [&self.0, &file] {
@@ -93,6 +102,7 @@ impl Settings {
         Ok((values, revision(&bytes)))
     }
 
+    #[cfg(not(target_os = "ios"))]
     fn user(&self, remote: bool, change: Option<Change>) -> Reply {
         let file = self.0.join("settings.json");
         let (values, version) = if let Some(change) = change {
@@ -146,7 +156,7 @@ impl Settings {
         Ok(json!({"values":values,"version":version,"path":file,"readonly":false}))
     }
 
-    fn layer(&self, remote: bool, scope: &str, data: Value) -> Reply {
+    pub fn layer(&self, remote: bool, scope: &str, data: Value) -> Reply {
         let key = data["key"].as_str().ok_or(BAD_FILE)?;
         let version = data["version"]
             .as_str()
@@ -173,6 +183,7 @@ impl Settings {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 pub async fn settings(
     desktop: Caller,
@@ -195,6 +206,12 @@ pub async fn settings(
         "workspace" if !active.place.single => (),
         _ => return Err("Settings scope unavailable.".into()),
     }
+    let data = server(&active.connection, &scope, change).await?;
+    desktop.active(session)?;
+    store.layer(remote, &scope, data)
+}
+
+pub async fn server(backend: &Backend, scope: &str, change: Option<Change>) -> Reply {
     let mut args = json!({"kind":scope});
     let op = if let Some(change) = change {
         if !valid_version(&change.version) {
@@ -207,12 +224,10 @@ pub async fn settings(
     } else {
         "readSettings"
     };
-    let data = active.connection.call(op, args).await?;
-    desktop.active(session)?;
-    store.layer(remote, &scope, data)
+    backend.call(op, args).await
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "ios")))]
 mod tests {
     use super::*;
 

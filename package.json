@@ -10,7 +10,7 @@
     "build": "./build.sh",
     "start": "./out/fairedit",
     "test:navigation": "node tests/navigation.mjs",
-    "test:ui": "tsc --noEmit && node --test tests/rows.mjs tests/preview.mjs tests/terminal.mjs"
+    "test:ui": "tsc --noEmit && node --test tests/rows.mjs tests/preview.mjs tests/terminal.mjs tests/ipad.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.2.6",

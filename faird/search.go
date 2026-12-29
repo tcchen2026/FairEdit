@@ -156,6 +156,10 @@ func (w *workspace) findInFile(a Args) (any, error) {
 		return nil, err
 	}
 	defer f.Close()
+	limit, err := a.readLimit(st)
+	if err != nil {
+		return nil, err
+	}
 	if len(a.Query) == 0 || len(a.Query) > 4096 {
 		return nil, errors.New("invalid search length")
 	}
@@ -181,8 +185,8 @@ func (w *workspace) findInFile(a Args) (any, error) {
 	}
 	buf := make([]byte, 128<<10)
 	until := time.Now().Add(4 * time.Second)
-	for off < st.Size() {
-		n, err := f.ReadAt(buf, off)
+	for off < limit {
+		n, err := f.ReadAt(buf[:min(int64(len(buf)), limit-off)], off)
 		if err != nil && err != io.EOF {
 			return nil, err
 		}
@@ -194,7 +198,7 @@ func (w *workspace) findInFile(a Args) (any, error) {
 			}
 			start += i
 			if int64(start)%unit == 0 {
-				return M{"match": off + int64(start), "length": len(pattern)}, checkVersion(f, st)
+				return M{"match": off + int64(start), "length": len(pattern)}, a.checkRead(f, st)
 			}
 			start++
 		}
@@ -203,8 +207,8 @@ func (w *workspace) findInFile(a Args) (any, error) {
 		}
 		off += int64(len(b)-len(pattern)) + unit
 		if time.Now().After(until) {
-			return M{"resume": off}, checkVersion(f, st)
+			return M{"resume": off}, a.checkRead(f, st)
 		}
 	}
-	return M{"match": -1}, checkVersion(f, st)
+	return M{"match": -1}, a.checkRead(f, st)
 }

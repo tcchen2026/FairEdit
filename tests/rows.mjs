@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { decodePage, page, wrap, rowIndex, windowStart } from '../frontend/src/rows.ts'
+import { decodePage, logName, page, wrap, rowIndex, tailWindow, windowStart } from '../frontend/src/rows.ts'
 
 function pages(buf, encoding) {
   const result = []
@@ -62,6 +62,55 @@ test('byte lookup includes a line break in the preceding row', () => {
     [0, 0, 0, 1, 1, 2, 2],
   )
   assert.equal(rowIndex([], 0), -1)
+})
+
+test('log names match the basename and common rotation suffixes', () => {
+  for (const name of ['app.log', 'dir/server.LOG.1', 'syslog', 'var/messages-20261229', 'a.log.2026-12-29'])
+    assert.ok(logName(name), name)
+  for (const name of ['app.log/data.txt', 'test.log.gz', 'othermessages', 'log.ts', 'analog'])
+    assert.ok(!logName(name), name)
+})
+
+test('a tail reuses the overlap, skips a large gap and resets after truncation', () => {
+  const end = 2 ** 40
+  const first = tailWindow(end, 0, 'UTF-8', 0, new Uint8Array())
+  assert.equal(first.from, end - page - 4)
+  assert.equal(first.length, page + 4)
+  const previous = new Uint8Array(first.length)
+  const next = (size) => tailWindow(size, 0, 'UTF-8', first.offset, previous)
+  assert.equal(next(end).length, 0)
+  assert.equal(next(end + 7).length, 7)
+  assert.equal(next(end + 7).from, end)
+  assert.equal(next(end - 1).keep, null)
+  assert.equal(next(0).length, 0)
+  assert.equal(next(3).from, 0)
+  assert.equal(next(3).length, 3)
+  const burst = next(end + 100 * page)
+  assert.equal(burst.keep, null)
+  assert.equal(burst.length, page + 4)
+})
+
+test('incremental windows decode split characters and CRLF like one fresh read', () => {
+  for (const encoding of ['UTF-8', 'UTF-16LE', 'UTF-16BE', 'GB18030']) {
+    const utf16 = encoding.startsWith('UTF-16')
+    const raw =
+      encoding === 'GB18030'
+        ? Buffer.concat([Buffer.alloc(2 * page, 65), Buffer.from([0xc4, 0xe3, 13, 10, 66])])
+        : Buffer.from('A'.repeat(2 * page) + '\u{1f310}\r\nB', utf16 ? 'utf16le' : 'utf8')
+    if (encoding === 'UTF-16BE') raw.swap16()
+    let base = 0
+    let cached = new Uint8Array()
+    for (let size = raw.length - 10; size <= raw.length; size++) {
+      const tail = tailWindow(size, 0, encoding, base, cached)
+      if (base) assert.equal(tail.length, 1)
+      cached = Buffer.concat([tail.keep ?? new Uint8Array(), raw.subarray(tail.from, size)])
+      base = tail.offset
+      const decoded = decodePage(cached, base, tail.start, encoding)
+      assert.deepEqual(decoded, decodePage(raw.subarray(base, size), base, tail.start, encoding))
+      if (size === raw.length)
+        assert.ok(join(decoded).endsWith(encoding === 'GB18030' ? '\u4f60\nB' : '\u{1f310}\nB'))
+    }
+  }
 })
 
 import { FolderPages } from '../frontend/src/pages.ts'

@@ -7,12 +7,31 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 )
 
 var conflict = errors.New("File changed on disk. Reopen it before saving. Your edits are still here.")
 
 const remoteEditLimit = 256 << 10
+
+// Only inspect the sample already used for text detection. A single timestamp
+// in a document is weak evidence, so require several log records.
+var logPrefix = regexp.MustCompile(`(?i)^(?:\[|\{\s*"(?:@?timestamp|time|ts|level|severity)"\s*:\s*")?(?:` +
+	`\d{4}[-/]\d\d[-/]\d\d[ T]\d\d:\d\d:\d\d|` +
+	`(?:trace|debug|info|notice|warn(?:ing)?|error|fatal|critical)\b|` +
+	`(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) +\d{1,2} \d\d:\d\d:\d\d\b)`)
+
+func logSample(head []byte, g guess) bool {
+	text, _ := decode(head, g)
+	matches := 0
+	for _, line := range strings.SplitN(text, "\n", 6) {
+		if logPrefix.MatchString(strings.TrimSpace(line)) {
+			matches++
+		}
+	}
+	return matches >= 3
+}
 
 // Editors already have the entire (bounded) source. Its digest distinguishes
 // same-length writes that land in one filesystem timestamp tick.
@@ -102,13 +121,19 @@ func (w *workspace) document(a Args) (M, error) {
 		m["readOnlyReason"] = "Binary files open in the hex viewer."
 		return m, nil
 	}
-	if w.remote && s.Size() > remoteEditLimit {
-		m["readOnlyReason"] = "Remote files larger than 256 KiB use bounded reads."
+	viewer := func(reason string) (M, error) {
+		m["readOnlyReason"] = reason
+		// Earlier desktops accept only the original set of reply fields.
+		if a.LogHint && logSample(head, g) {
+			m["logHint"] = true
+		}
 		return m, nil
 	}
+	if w.remote && s.Size() > remoteEditLimit {
+		return viewer("Remote files larger than 256 KiB use bounded reads.")
+	}
 	if s.Size() > editableSize {
-		m["readOnlyReason"] = "Files larger than 2 MiB open in the large file viewer."
-		return m, nil
+		return viewer("Files larger than 2 MiB open in the large file viewer.")
 	}
 	raw, err := readRange(f, 0, s.Size())
 	if err != nil {
@@ -121,8 +146,7 @@ func (w *workspace) document(a Args) (M, error) {
 		return nil, conflict
 	}
 	if overBudget(raw[g.bom:], g.name) {
-		m["readOnlyReason"] = "The line length or line count exceeds the editor limit."
-		return m, nil
+		return viewer("The line length or line count exceeds the editor limit.")
 	}
 	text, exact := decode(raw, g)
 	if strings.IndexByte(text, 0) >= 0 && a.Encoding == "" {
@@ -147,18 +171,50 @@ func (w *workspace) document(a Args) (M, error) {
 	return m, nil
 }
 
+// Follow End pins a byte count, even for searches while paused. Appends
+// beyond that prefix belong to the next update. All other readers, including
+// downloads, keep the original before/after version checks.
+func (a Args) readLimit(s os.FileInfo) (int64, error) {
+	if a.AppendLimit == nil {
+		return s.Size(), nil
+	}
+	if a.Version != "" || *a.AppendLimit < 0 {
+		return 0, errors.New("invalid append limit")
+	}
+	if s.Size() < *a.AppendLimit {
+		return 0, errors.New("File shrank. Resume Follow End or reopen the file.")
+	}
+	return *a.AppendLimit, nil
+}
+
+func (a Args) checkRead(f *os.File, s os.FileInfo) error {
+	if a.AppendLimit == nil {
+		return checkVersion(f, s)
+	}
+	now, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	_, err = a.readLimit(now)
+	return err
+}
+
 func (w *workspace) window(a Args) (M, error) {
 	f, s, err := w.fileInfo(a)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	off := min(max(int64(0), a.Offset), s.Size())
-	b, err := readRange(f, off, min(int64(min(max(1, a.Length), 256<<10)), s.Size()-off))
+	limit, err := a.readLimit(s)
 	if err != nil {
 		return nil, err
 	}
-	return M{"offset": fmt.Sprint(off), "bytes": b}, checkVersion(f, s)
+	off := min(max(int64(0), a.Offset), limit)
+	b, err := readRange(f, off, min(int64(min(max(1, a.Length), 256<<10)), limit-off))
+	if err != nil {
+		return nil, err
+	}
+	return M{"offset": fmt.Sprint(off), "bytes": b}, a.checkRead(f, s)
 }
 
 // Publish a complete temporary file relative to the pinned parent, only

@@ -66,7 +66,7 @@ fn archive() -> Result<std::borrow::Cow<'static, [u8]>, String> {
 
 fn unpack(data: &[u8], manifest: &Manifest, arch: &str) -> Result<(String, Vec<u8>), String> {
     if manifest.format != 1
-        || manifest.version != crate::ssh::VERSION
+        || manifest.version != crate::service::VERSION
         || data.len() as u64 > MAX_ARCHIVE
         || hex::encode(Sha256::digest(data)) != manifest.sha256
     {

@@ -4,6 +4,40 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 use std::io::Read;
 
+// Public workspace operations with no native side effects. Connection control,
+// settings, renames and deletes use dedicated handlers in both native clients.
+pub fn workspace_request(op: &str) -> bool {
+    matches!(
+        op,
+        "list"
+            | "release"
+            | "watch"
+            | "clearSearchCache"
+            | "search"
+            | "cancelSearch"
+            | "open"
+            | "read"
+            | "stat"
+            | "create"
+            | "mkdir"
+            | "inspectEntry"
+            | "save"
+            | "findInFile"
+            | "git"
+            | "gitHistory"
+            | "gitCommitFiles"
+            | "gitDiff"
+            | "previewImage"
+            | "termStart"
+            | "termResume"
+            | "termInput"
+            | "termResize"
+            | "termAck"
+            | "termClose"
+            | "ports"
+    )
+}
+
 const MAX_SAFE: u64 = (1 << 53) - 1;
 
 // Bound allocation overhead before building a tree of serde_json values. A
@@ -93,6 +127,7 @@ fn document(v: &Value) -> bool {
             "version",
             "readonly",
             "readOnlyReason",
+            "logHint",
             "ending",
             "image",
         ],
@@ -102,6 +137,7 @@ fn document(v: &Value) -> bool {
         || !text(&v["reason"], 512)
         || !number(&v["bom"], 4)
         || !v["readonly"].is_boolean()
+        || !(v["logHint"].is_null() || (v["mode"] == "viewer" && v["logHint"].is_boolean()))
         || !(v["readOnlyReason"].is_null() || text(&v["readOnlyReason"], 1024))
         || !(v["image"].is_null() || text(&v["image"], 12))
     {
@@ -433,13 +469,41 @@ pub fn event(name: &str, data: &Value, size: usize) -> bool {
 }
 
 pub fn valid_retention(seconds: u64) -> bool {
-    matches!(seconds, 1_800 | 14_400 | 28_800 | 86_400 | 604_800)
+    matches!(seconds, 1_800 | 28_800 | 604_800)
+}
+
+fn session(v: &Value) -> bool {
+    keys(
+        v,
+        &["id", "generation", "root", "only", "remaining", "terminals"],
+    ) && v["id"]
+        .as_str()
+        .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        && number(&v["generation"], MAX_SAFE)
+        && v["generation"] != 0
+        && v["root"].as_str().is_some_and(|s| {
+            s.starts_with('/') && s.len() <= 4096 && !s.chars().any(char::is_control)
+        })
+        && (v["only"] == ""
+            || v["only"]
+                .as_str()
+                .is_some_and(|s| file_name(s) && !s.chars().any(char::is_control)))
+        && number(&v["remaining"], 604_800)
+        && number(&v["terminals"], TERMINALS as u64)
 }
 
 pub fn reply(op: &str, v: &Value, size: usize) -> bool {
     match op {
         // Parsed separately. Only public fields from the handshake reach JS.
         "attach" => size <= 32 << 10 && v.is_object(),
+        "sessions" => {
+            size <= 2 << 20
+                && keys(v, &["sessions", "partial"])
+                && v["partial"].is_boolean()
+                && v["sessions"]
+                    .as_array()
+                    .is_some_and(|items| items.len() <= 64 && items.iter().all(session))
+        }
         "readSettings" | "saveSettings" => {
             size <= 32 << 10
                 && keys(v, &["key", "version", "values"])
@@ -625,6 +689,34 @@ pub fn preview(v: &Value) -> Option<Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn session_list_is_bounded_and_contains_no_credentials() {
+        let row = json!({"id":"a".repeat(32), "root":"/src", "only":"", "generation":1,
+            "remaining":604800, "terminals":6});
+        let page = json!({"sessions":[row], "partial":false});
+        assert!(reply("sessions", &page, 1024));
+        assert!(!reply("sessions", &page, (2 << 20) + 1));
+        assert!(!reply(
+            "sessions",
+            &json!({"sessions":vec![row; 65], "partial":true}),
+            1024
+        ));
+        for (field, bad) in [
+            ("ticket", json!("invalid")),
+            ("id", json!("../other")),
+            ("generation", json!(0)),
+            ("root", json!("relative")),
+            ("only", json!("../file")),
+            ("terminals", json!(7)),
+            ("remaining", json!(604801)),
+            ("remaining", json!(-1)),
+        ] {
+            let mut invalid = page.clone();
+            invalid["sessions"][0][field] = bad;
+            assert!(!reply("sessions", &invalid, 1024), "{field}");
+        }
+    }
+
     #[test]
     fn picker_results_are_bounded_and_contain_only_remote_names() {
         let mut page = json!({"dir":"/home/pi","entries":[{"name":"project","dir":true}],"cursor":"1","skipped":0});
@@ -825,6 +917,19 @@ mod tests {
             100
         ));
         assert!(!reply("open", &json!({"mode":"viewer"}), 100));
+    }
+    #[test]
+    fn log_hints_are_optional_booleans_for_text_viewers() {
+        let mut doc = json!({"mode":"viewer","encoding":"UTF-8","reason":"Text","bom":0,
+            "size":"104857600","version":"1","readonly":true});
+        assert!(reply("open", &doc, 256));
+        doc["logHint"] = json!(true);
+        assert!(reply("open", &doc, 256));
+        doc["mode"] = json!("hex");
+        assert!(!reply("open", &doc, 256));
+        doc["mode"] = json!("viewer");
+        doc["logHint"] = json!("true");
+        assert!(!reply("open", &doc, 256));
     }
     #[test]
     fn preview_accepts_only_exact_sized_pixels() {

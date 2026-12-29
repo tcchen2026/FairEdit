@@ -1,3 +1,4 @@
+import { shortcutLabel } from './ipad'
 import { byId, element } from './dom'
 import type { Item } from './Menu'
 
@@ -158,7 +159,7 @@ export class CommandPalette {
       row.append(name)
       if (checked) row.append(element('span', 'command-current', 'Current'))
       row.append(element('span', 'command-group', group))
-      if (shortcut) row.append(element('kbd', '', shortcut))
+      if (shortcut) row.append(element('kbd', '', shortcutLabel(shortcut)))
       row.onmousedown = (event) => event.preventDefault()
       row.onmousemove = (e) => {
         if (e.movementX || e.movementY) this.select(i, false)

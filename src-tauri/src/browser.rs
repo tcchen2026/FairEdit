@@ -79,13 +79,9 @@ impl Gate {
     }
 }
 
-// Both WebKit ports accept the same content blocker format.
+// All WebKit ports accept the same content blocker format.
 #[cfg(any(not(windows), test))]
-const RULES: &str = r#"[
-    {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
-    {"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},
-    {"trigger":{"url-filter":"^file:"},"action":{"type":"block"}}
-]"#;
+const RULES: &str = include_str!("web-rules.json");
 
 #[cfg(target_os = "linux")]
 fn install(view: PlatformWebview, done: Ready) {

@@ -1,3 +1,4 @@
+import { ipad } from './ipad'
 import { changePorts, type Port, type PortMode, type PortRequest, rpc } from './client'
 import { copyText } from './clipboard'
 import { action, byId, element, report } from './dom'
@@ -77,6 +78,7 @@ export class PortsView {
 
   commands(show: () => void): Item[] {
     if (!this.host) return []
+    if (ipad) return [['Show SSH Panel', show]]
     const add = () => {
       show()
       this.edit(true)
@@ -183,6 +185,11 @@ export class PortsView {
       (free && !free.length ? 'No other listening ports. ' : '') + this.summary
     byId('ports-found').replaceChildren(
       ...(free ?? []).map((item) => {
+        if (ipad) {
+          const node = element('div', 'hit port-found', String(item.port))
+          if (!item.own) node.append(element('span', 'entry-kind', 'Other user'))
+          return node
+        }
         const node = element('button', 'hit port-found')
         node.disabled = !idle
         node.title = 'Forward port ' + item.port + ' to this computer'

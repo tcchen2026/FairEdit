@@ -1,3 +1,4 @@
+import { ipad, installKeyboard } from './ipad'
 import { win } from './window'
 import { rpc, selectWorkspace, Recent, Workspace } from './client'
 import { Connection } from './Connection'
@@ -60,6 +61,14 @@ export class App {
     },
     () => this.git.changed(),
     () => void this.git.refresh(),
+    {
+      root: () => (this.folder ? this.workspace?.root : undefined),
+      known: (name): boolean => this.explorer.known(name),
+      reveal: (path) => {
+        this.showPanel('Explorer')
+        this.explorer.reveal(path)
+      },
+    },
   )
   private terminal = this.tabs.terminals
   private files = new FileActions(
@@ -104,6 +113,7 @@ export class App {
     (ws, restoring) => this.applyWorkspace(ws, restoring),
     () => {
       this.palette.close()
+      this.tabs.suspend()
       this.terminal.suspend()
       this.ports.suspend()
       this.search.stop()
@@ -112,9 +122,24 @@ export class App {
   )
 
   constructor() {
+    if (ipad)
+      installKeyboard(
+        (key) => {
+          if (!this.terminal.sendKey(key)) this.tabs.sendKey(key)
+        },
+        (text) => this.terminal.sendKey('Control', text),
+      )
     this.settings.reset()
     this.folderControls()
-    this.showPanel('Explorer')
+    this.showPanel('Explorer', ipad && innerWidth < 820)
+    if (ipad) {
+      const narrow = matchMedia('(max-width: 719px)')
+      const collapse = () => {
+        if (narrow.matches && !this.side.hidden) this.showPanel(this.panel, true)
+      }
+      narrow.addEventListener('change', collapse)
+      document.querySelector('main')!.addEventListener('pointerdown', collapse, true)
+    }
     this.bindButtons()
     bindMenus((name) => {
       const items = this.items(name)
@@ -161,7 +186,7 @@ export class App {
     action('git-label', () => this.showPanel('Source Control'))
     const header = document.querySelector('header')!
     header.onmousedown = (event) => {
-      if (event.button !== 0 || (event.target as Element).closest('button')) return
+      if (ipad || event.button !== 0 || (event.target as Element).closest('button')) return
       event.preventDefault()
       if (event.detail === 2) void win.toggleMaximize()
       else void win.drag()
@@ -241,12 +266,12 @@ export class App {
       report('Wait for saving to finish.')
       return false
     }
-    if (!this.tabs.dirty && !this.terminal.count) return true
+    if (!this.tabs.dirty && (ipad || !this.terminal.count)) return true
     const body = [
       this.tabs.dirty ? 'Unsaved edits will be discarded.' : '',
       this.terminal.count
-        ? this.connection.offline
-          ? 'Disconnected terminals will expire on the remote host. Closing this window loses the ability to reconnect.'
+        ? ipad || this.connection.offline
+          ? 'Remote terminals stay with the server session.'
           : 'Running ' + (this.connection.remote ? 'remote' : 'local') + ' terminals will close.'
         : '',
     ]
@@ -258,6 +283,9 @@ export class App {
     if (this.picking || !(await this.leave())) return win.keep()
     await this.connection.end()
     await win.destroy()
+  }
+  selectSession(session: number) {
+    this.connection.selectExisting(session)
   }
   revealFile(root: string, file: string) {
     if (this.workspace?.root === root && !this.workspace.only && !this.connection.offline)
@@ -310,6 +338,7 @@ export class App {
   private applyWorkspace(next: Workspace, restoring = false) {
     this.palette.close()
     this.workspace = next
+    if (restoring) this.tabs.reconnect()
     this.settings.reset(next, restoring)
     void this.recent.refresh()
     const requested = this.requestedFile
@@ -318,8 +347,7 @@ export class App {
     if (restoring) {
       this.explorer.reconnect(next)
       this.git.reset(this.folder)
-      void this.tabs.checkDisk()
-      if (next.resumed) void this.terminal.resume()
+      if (next.resumed) this.tabs.resumeTerminals(next.terminals)
       else this.terminal.reset()
       void this.ports.attach(next.remote, this.folder)
       if (this.panel === 'Search' && this.folder && !this.side.hidden) void this.search.refresh()
@@ -333,6 +361,7 @@ export class App {
     this.explorer.setWorkspace(next)
     this.git.reset(this.folder)
     this.showPanel('Explorer')
+    if (ipad && innerWidth < 720) this.showPanel('Explorer', true)
     void this.ports.attach(next.remote, this.folder)
     byId('workspace-name').textContent = label(next.only || next.name) + host
     byId('quick').title = this.folder ? label(next.root) : 'Open Folder'
@@ -343,6 +372,7 @@ export class App {
         : 'Open file'
     byId('workspace-path').textContent = label(next.root)
     if (next.only) void this.tabs.open(next.only)
+    else if (next.terminals?.length) this.tabs.resumeTerminals(next.terminals)
   }
   private commandGroups(): CommandGroup[] {
     const groups: CommandGroup[] = [
@@ -351,7 +381,7 @@ export class App {
       ['Go', this.items('Go')],
       ['Edit', this.terminal.focusedEdits() ?? this.items('Edit')],
       ['Terminal', this.items('Terminal', true)],
-      ['SSH', [...this.connection.menu(true), ...this.ports.commands(() => this.showPanel('SSH'))]],
+      ['SSH', [...this.connection.menu('palette'), ...this.ports.commands(() => this.showPanel('SSH'))]],
       ['Tab', this.tabs.tabCommands()],
       ['Editor', this.tabs.editorCommands()],
       ['Git', this.git.commands(() => this.showPanel('Source Control'))],
@@ -401,7 +431,18 @@ export class App {
         return this.connection.endpointMenu()
       case 'File':
         return [
-          ['New Window', () => win.create(), 'Ctrl+Shift+N'],
+          ...(!ipad && this.connection.remote
+            ? [['New Window (SSH)', () => win.createSSH().catch(report)] as Item]
+            : []),
+          ...(ipad
+            ? []
+            : [
+                [
+                  this.connection.remote ? 'New Window (Local)' : 'New Window',
+                  () => win.create().catch(report),
+                  'Ctrl+Shift+N',
+                ] as Item,
+              ]),
           ['New File…', () => this.create(), 'Ctrl+N', this.folder && online && !this.files.busy],
           ['New Folder…', () => this.create(true), '', this.folder && online && !this.files.busy],
           ['Open File…', () => this.pick('file'), 'Ctrl+O'],
@@ -424,7 +465,7 @@ export class App {
             'Ctrl+W',
             !!current || !!this.tabs.terminal || this.tabs.reviewing,
           ],
-          ['Close Window', () => this.quit(), 'Alt+F4'],
+          ...(ipad ? [] : [['Close Window', () => this.quit(), 'Alt+F4'] as Item]),
         ]
       case 'Edit':
         return this.tabs.editItems()
@@ -482,14 +523,16 @@ export class App {
     }
   }
   private shortcuts(e: KeyboardEvent) {
-    if (e.isComposing || document.querySelector('dialog[open]') || this.picking) return
+    if (e.isComposing || document.body.inert || document.querySelector('dialog[open]') || this.picking) return
     const key = e.key.toLowerCase()
     const ctrl = e.ctrlKey || e.metaKey
     const inTerm = e.target instanceof HTMLElement && !!e.target.closest('.terminal-host')
     let run: (() => void) | undefined
-    if (ctrl && e.shiftKey && !e.altKey && (key === 'n' || e.code === 'KeyN'))
+    // Physical Control belongs to the PTY on iPad. Command remains available to the workbench.
+    if (ipad && inTerm && !e.metaKey) return
+    if (!ipad && ctrl && e.shiftKey && !e.altKey && (key === 'n' || e.code === 'KeyN'))
       run = () => {
-        if (!e.repeat) void win.create()
+        if (!e.repeat) void win.create().catch(report)
       }
     else if (ctrl && e.shiftKey && !e.altKey && (key === 'p' || e.code === 'KeyP'))
       run = () => this.palette.show()
@@ -507,7 +550,7 @@ export class App {
         byId('tree').focus()
       }
     else if (ctrl && e.shiftKey && key === 'g') run = () => this.showPanel('Source Control')
-    else if (inTerm) return
+    else if (inTerm && !ipad) return
     else if (
       ctrl &&
       e.shiftKey &&
@@ -529,7 +572,7 @@ export class App {
           run = () => this.recent.show()
           break
         case 'n':
-          run = () => this.create()
+          if (!e.shiftKey) run = () => this.create()
           break
         case 's':
           run = () => this.tabs.save()

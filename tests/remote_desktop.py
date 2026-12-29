@@ -56,7 +56,7 @@ def attached(bridge, path):
     c = Connection(bridge)
     try:
         info = c.call("attach", protocol=1, path=path)
-        assert info["retention"] == 1800
+        assert info["retention"] == 28800
         try:
             yield c, info
         finally:
@@ -261,7 +261,9 @@ def test_host_page(host, temp):
         key("Return")
         wait_for(lambda: "[SSH: " + host + "]" in xdo("getwindowname", remote), "recent SSH folder")
         assert ssh_pid(local.pid) == transport
-        subprocess.run([str(BIN), "--ssh", host], cwd=temp, timeout=12, check=True)
+        click(remote, 23, 838)
+        time.sleep(.2)
+        key("Down", "Down", "Down", "Return")  # Open Another Window in SSH.
         launcher = wait_for(lambda: named("Connected to " + host), "another SSH host page", 25)
         xdo("windowfocus", launcher)
         key("ctrl+r")
@@ -282,7 +284,7 @@ def test_host_page(host, temp):
             local.wait(timeout=5)
 
 
-def test_status_button(host, path, temp):
+def test_status_button(host, path, bridge, temp):
     # This test runs on its own X server. Check that each transition actually
     # replaces the previous window, including a return to an empty local grant.
     def window_with_title(predicate):
@@ -323,10 +325,18 @@ def test_status_button(host, path, temp):
         pid = int(xdo("getwindowpid", remote))
         assert pid == local.pid
         first_bridge = wait_for(lambda: ssh_pid(pid), "SSH transport")
-        press_menu(remote, "Down", "Down", "Down", "Return")  # Keep for 8 hours.
+        press_menu(remote, *(["Down"] * 4), "Return")  # Keep for 30 minutes.
         time.sleep(.4)
         press_menu(remote, "Return")
         wait_for(lambda: ssh_pid(pid) is None, "explicit detach")
+        listing = Connection(bridge)
+        try:
+            rows = listing.call("sessions", protocol=1)["sessions"]
+            assert any(r["root"] == path and 1740 <= r["remaining"] <= 1800 for r in rows), (
+                "Detached session missing from the SSH host page or retained for the wrong duration"
+            )
+        finally:
+            listing.drop()
         subprocess.run([str(BIN), "--ssh", host, path + "/./", "--folder"], timeout=12, check=True)
         time.sleep(1.5)
         assert window_with_title(lambda name: "[SSH: " + host + "]" in name) == remote
@@ -359,7 +369,7 @@ def main():
             check_protocol(bridge, path)
             test_app(args.host, path, bridge, args.inside)
             test_host_page(args.host, args.inside)
-            test_status_button(args.host, path, args.inside)
+            test_status_button(args.host, path, bridge, args.inside)
         return
     with tempfile.TemporaryDirectory() as temp:
         env = dict(os.environ, XDG_RUNTIME_DIR=temp, XDG_DATA_HOME=temp + "/data",

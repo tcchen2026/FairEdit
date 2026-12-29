@@ -1,12 +1,15 @@
-import { disconnected, FileInfo, Location, nameOf, rpc, sizeLabel } from './client'
+import { ipad, shortcutLabel, type PadKey } from './ipad'
+import { disconnected, FileInfo, Location, nameOf, rpc, sizeLabel, type TerminalView } from './client'
 import type { Doc, Editor } from './editor'
 import type { Theme } from './theme'
 import { byId, element, label, promptUser, report } from './dom'
 import { fileIcon, icon, mark } from './icons'
 import { Reader } from './Reader'
+import { logName } from './rows'
 import { DiffView, type Review } from './DiffView'
 import { pasteText } from './clipboard'
 import { TerminalSession, Terminals } from './Terminal'
+import type { PathNavigation } from './terminalPaths'
 import { contextMenu, type Item } from './Menu'
 import { Preview, previewable } from './Preview'
 import { win } from './window'
@@ -56,7 +59,8 @@ export class Tabs {
   private tabSize?: number
   private defaultWrap: Doc['wordWrap']
   private workspace = ''
-  private checking = false
+  private pendingChecks = new Set<Doc>()
+  private checking = new Set<Doc>()
   private get docs() {
     return this.pages.filter(isDoc)
   }
@@ -75,12 +79,33 @@ export class Tabs {
     private changed: (d?: Doc) => void,
     private saved: () => void,
     refreshGit: () => void,
+    navigation: Omit<PathNavigation, 'open'> & { reveal: (path: string) => void },
   ) {
     this.diff = new DiffView((path) => void this.open(path), refreshGit)
     this.terminals = new Terminals(
       theme,
       () => this.draw(),
       (tab) => this.remove([tab]),
+      {
+        ...navigation,
+        open: async ({ path, line, column }) => {
+          if (!this.docs.some((d) => d.path === path)) {
+            const id = ++this.serial
+            byId('busy').textContent = 'Checking ' + label(path)
+            try {
+              const entry = await rpc<{ dir: boolean }>('inspectEntry', { path })
+              if (id !== this.serial || disconnected()) return
+              if (entry.dir) return navigation.reveal(path)
+            } catch (e) {
+              if (id === this.serial) report(e)
+              return
+            } finally {
+              if (id === this.serial) byId('busy').textContent = ''
+            }
+          }
+          await this.open(path, { line, column })
+        },
+      },
     )
     const button = byId<HTMLButtonElement>('rail-term')
     button.onclick = (e) => {
@@ -110,6 +135,7 @@ export class Tabs {
     if (this.current?.model) byId('position').textContent = 'Ln ' + pos.lineNumber + ', Col ' + pos.column
   }
   reset(workspace: string) {
+    this.suspend()
     this.workspace = workspace
     this.serial++
     this.editor?.setModel(null)
@@ -153,7 +179,7 @@ export class Tabs {
     const closing = this.under(path)
     for (const doc of closing) {
       if (doc.modified || doc.saving) {
-        doc.stale = true
+        doc.disk = 'changed'
         continue
       }
       this.pages.splice(this.pages.indexOf(doc), 1)
@@ -188,6 +214,26 @@ export class Tabs {
     doc.preview = !doc.preview
     this.show(doc, undefined, false)
   }
+  sendKey(key: PadKey) {
+    const editor = this.editor
+    if (!editor?.hasTextFocus() || !this.current?.model || this.preview) return
+    const commands: Partial<Record<PadKey, string>> = {
+      Escape: 'cancelSelection',
+      Tab: 'tab',
+      Outdent: 'outdent',
+      ArrowDown: 'cursorDown',
+      ArrowLeft: 'cursorLeft',
+      ArrowRight: 'cursorRight',
+      ArrowUp: 'cursorUp',
+      Undo: 'undo',
+      Redo: 'redo',
+    }
+    if (key === 'Escape') editor.trigger('keyboard', 'hideSuggestWidget', {})
+    const command = commands[key]
+    if (command && (!this.current.readonly || key === 'Escape' || key.startsWith('Arrow')))
+      editor.trigger('keyboard', command, {})
+  }
+
   command(name: string) {
     if (!this.current?.model) return
     if (this.preview) this.togglePreview()
@@ -224,7 +270,7 @@ export class Tabs {
           void pasteText((text) => {
             if (editor.hasTextFocus() && editor.getModel() === model && model.getVersionId() === version)
               editor.trigger('keyboard', 'paste', { text })
-          }, 'Ctrl+V')
+          }, shortcutLabel('Ctrl+V'))
         },
         'Ctrl+V',
         edit,
@@ -356,8 +402,9 @@ export class Tabs {
         const pos = this.editor.getPosition()
         if (pos) this.position(pos)
       } else {
-        doc.anchor = loc?.offset ?? doc.anchor ?? doc.bom
-        this.reader = new Reader(doc, this.font, loc?.length)
+        if (loc?.offset !== undefined && doc.follow) doc.follow = false
+        doc.anchor = loc?.offset ?? doc.anchor
+        this.reader = new Reader(doc, this.font, () => this.draw(), loc?.length)
       }
       if (focus) this.focus()
     }
@@ -419,7 +466,11 @@ export class Tabs {
     const previousVersion = old?.model?.getVersionId()
     byId('busy').textContent = 'Opening ' + label(nameOf(path))
     try {
-      const data = await rpc<FileInfo>('open', { path, encoding: encoding === 'auto' ? undefined : encoding })
+      const data = await rpc<FileInfo>('open', {
+        path,
+        encoding: encoding === 'auto' ? undefined : encoding,
+        logHint: true,
+      })
       if (this.serial !== id || old?.model?.getVersionId() !== previousVersion) return
       let model: Doc['model']
       if (data.mode === 'editor') {
@@ -428,6 +479,11 @@ export class Tabs {
         if (!this.editor) {
           this.engine = engine
           this.editor = engine.makeEditor(byId('editor'), this.theme, () => this.editItems())
+          if (ipad)
+            this.editor.onDidLayoutChange(() => {
+              const cursor = this.editor?.getPosition()
+              if (cursor && this.editor?.hasTextFocus()) this.editor.revealPosition(cursor)
+            })
           this.editor.onDidChangeCursorPosition((e) => this.position(e.position))
           this.editor.updateOptions({
             fontSize: this.font,
@@ -462,7 +518,7 @@ export class Tabs {
         wordWrap: old?.wordWrap,
         saved: model?.getAlternativeVersionId() || 0,
         modified: false,
-        stale: false,
+        follow: data.mode === 'viewer' && (logName(path) || data.logHint) ? true : undefined,
         preview: !!data.image && encoding !== 'Binary' && !loc?.hex,
       }
       doc.model?.onDidChangeContent(() => {
@@ -484,20 +540,69 @@ export class Tabs {
     }
   }
 
-  async checkDisk() {
-    const d = this.current
-    if (!d || d.saving || this.checking || disconnected()) return
-    const version = d.version
-    this.checking = true
-    try {
-      const info = await rpc<{ version: string }>('stat', { path: d.path, kind: d.mode })
-      if (!d.saving && version === d.version) d.stale = d.version !== info.version
-    } catch {
-      if (!d.saving && version === d.version && !disconnected()) d.stale = true
-    } finally {
-      this.checking = false
-      if (this.current === d) this.draw()
+  suspend() {
+    this.reader?.suspend()
+    this.pendingChecks.clear()
+    // A reply from the previous connection must not touch a resumed tab.
+    this.checking = new Set()
+  }
+
+  reconnect() {
+    // A terminal or review can be active while several editors have drafts.
+    // Queue those first, then the visible file if it is clean.
+    for (const doc of this.docs.sort((a, b) => b.lastUse - a.lastUse)) {
+      if (doc.modified || doc.saving) this.pendingChecks.add(doc)
     }
+    if (this.current?.disk) this.draw() // Restore Compare even if the conflict is unchanged.
+    if (this.current) this.pendingChecks.add(this.current)
+    this.runChecks()
+  }
+
+  checkDisk() {
+    if (disconnected()) return
+    if (this.current && !this.current.follow) this.pendingChecks.add(this.current)
+    this.runChecks()
+  }
+
+  private runChecks() {
+    for (const doc of this.pendingChecks) {
+      if (disconnected() || this.checking.size >= 2) return
+      if (doc.saving || this.checking.has(doc)) continue
+      this.pendingChecks.delete(doc)
+      if (!this.pages.includes(doc)) continue
+      if (doc.follow) {
+        if (doc === this.current) this.reader?.reconnect()
+        continue
+      }
+      this.checking.add(doc)
+      void this.checkVersion(doc, this.checking)
+    }
+  }
+
+  private async checkVersion(doc: Doc, checking: Set<Doc>) {
+    const { path, version, follow } = doc
+    let disk: Doc['disk']
+    try {
+      const info = await rpc<{ version: string; size: string }>('stat', { path, kind: doc.mode })
+      // Browsing a paused log still uses the prefix observed before pausing.
+      const changed =
+        follow === false
+          ? doc.disk === 'changed' || Number(info.size) < Number(doc.size)
+          : version !== info.version
+      if (changed) disk = 'changed'
+    } catch {
+      disk = 'unknown'
+    }
+    if (checking !== this.checking || disconnected()) return
+    checking.delete(doc)
+    if (this.pages.includes(doc) && doc.path === path && doc.version === version && doc.follow === follow) {
+      if (doc.saving) this.pendingChecks.add(doc)
+      else if (doc.disk !== disk) {
+        doc.disk = disk
+        this.draw()
+      }
+    }
+    this.runChecks()
   }
   async save() {
     const doc = this.current
@@ -532,14 +637,15 @@ export class Tabs {
       doc.ending = result.ending
       doc.version = result.version
       doc.size = result.size
-      doc.stale = false
+      doc.disk = undefined
       doc.modified = version !== doc.model.getAlternativeVersionId()
       this.saved()
     } catch (e) {
       report(e)
-      if (String(e).includes('changed on disk')) doc.stale = true
+      if (String(e).includes('changed on disk')) doc.disk = 'changed'
     } finally {
       doc.saving = false
+      this.runChecks()
       this.draw()
     }
   }
@@ -551,6 +657,16 @@ export class Tabs {
     if (!terminal) return
     this.pages.push(terminal)
     this.select(terminal)
+  }
+  resumeTerminals(views?: TerminalView[]) {
+    const added = this.terminals.resume(views)
+    if (!added.length) return
+    this.pages.push(...added)
+    if (!this.active) this.select(added[0])
+    else {
+      this.lastTerminal ??= added[0]
+      this.draw()
+    }
   }
 
   terminalItems(enabled = true, includeTabs = true): Item[] {
@@ -744,6 +860,7 @@ export class Tabs {
       : count
         ? 'Terminal Tabs (' + count + ') · Shift+Click for a new terminal'
         : 'New Terminal Tab (Ctrl+Shift+T)'
+    if (ipad) rail.title = rail.title.replace('Ctrl+', 'Cmd+')
     rail.setAttribute('aria-label', rail.title)
     byId('new-terminal').hidden = !count
     for (const page of this.pages) {
@@ -782,14 +899,23 @@ export class Tabs {
         const state = page.modified ? 'dirty' : (page.kept ?? 'R')
         node.dataset.state = state
         node.title = label(page.path)
-        node.setAttribute('aria-label', node.title + ' · ' + tabStates[state])
+        let description = node.title + ' · ' + tabStates[state]
         node.append(fileIcon(page.path), fileLabel(page.path))
         if (page.readonly) node.append(icon('lock', 11))
+        if (page.disk) {
+          const changed = page.disk === 'changed'
+          const warning = element('span', 'tab-disk', changed ? '!' : '?')
+          warning.title = changed ? 'Changed on disk' : 'Could not check the file on disk'
+          description += ' · ' + warning.title
+          node.append(warning)
+        }
+        node.setAttribute('aria-label', description)
         const badge = element('span', 'tab-state', page.modified ? '●' : state)
         badge.title = tabStates[state]
         node.append(badge)
         x.title = 'Close (Ctrl+W)'
       }
+      if (ipad) x.title = x.title.replace('Ctrl+', 'Cmd+')
       x.setAttribute('aria-label', x.title)
       x.append(icon('x', 14))
       x.onclick = (e) => {
@@ -833,7 +959,11 @@ export class Tabs {
         part.append(label(name))
         crumbs.append(part)
       })
-      if (current.stale) {
+      if (current.disk === 'unknown') {
+        const retry = element('button', 'warning', 'Could not check file · Retry')
+        retry.onclick = () => this.checkDisk()
+        crumbs.append(retry)
+      } else if (current.disk === 'changed') {
         if (current.model && !disconnected()) {
           const compare = element('button', 'warning', 'Changed on disk · Compare')
           compare.onclick = () => this.compareDisk()

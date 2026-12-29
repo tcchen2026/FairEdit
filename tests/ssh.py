@@ -75,7 +75,7 @@ class Connection:
 
 
 def ticket(hello):
-    assert hello["protocol"] == 1 and hello["retention"] == 1800
+    assert hello["protocol"] == 1 and hello["retention"] == 28800
     assert re.fullmatch(r"v(?:\d{4}\.\d\d\.\d\d-[0-9a-f]{6}|0\.1\.0-dev)", hello["serverVersion"])
     return dict(protocol=1, sessionID=hello["sessionID"], ticket=hello["ticket"])
 
@@ -98,13 +98,66 @@ def collect(c, term, after, marker, expect_gap=False):
     return after, data
 
 
-def experiment(cmd, folder, pause, overflow=False, expire=False, retention=1800):
+def switch_devices(cmd, folder):
+    """Switch only the account session created by this test."""
+    a, b = Connection(cmd), Connection(cmd)
+    try:
+        first = a.call("attach", protocol=1, path=folder, kind="folder", account=True)
+        identity = first["sessionID"]
+
+        def select(client, detached):
+            listing = client.call("sessions", protocol=1)
+            row, = [row for row in listing["sessions"] if row["id"] == identity]
+            assert "ticket" not in row and row["terminals"] == 1 and row["root"] == first["root"]
+            assert (28780 <= row["remaining"] <= 28800) if detached else row["remaining"] == 0
+            return client.call("attach", protocol=1, sessionID=identity, kind="switch", generation=row["generation"])
+
+        term = a.call("termStart", rows=24, cols=96, kind="panel")["id"]
+        a.call("termInput", terminal=term, text="stty -echo; value=$$; printf 'BEGIN-%s-%s\\n' \"$value\" OK\n")
+        _, data = collect(a, term, 0, b"-OK")
+        pid = re.search(rb"BEGIN-(\d+)-OK", data).group(1)
+        second = select(b, False)
+        assert second["ticket"] != first["ticket"] and second["terminals"] == [{"id": term, "panel": True}]
+        assert a.event("sessionMoved") is True
+        a.drop()
+        a = Connection(cmd)
+        try:
+            a.call("attach", protocol=1, sessionID=identity, ticket=first["ticket"])
+        except RuntimeError as e:
+            assert "moved to another device" in str(e)
+        else:
+            raise AssertionError("Old device reconnected automatically")
+        b.call("termResume", terminal=term, sequence=0)
+        offset, _ = collect(b, term, 0, b"BEGIN-" + pid + b"-OK")
+        b.call("termInput", terminal=term, text="printf 'SAME-%s-%s\\n' \"$$\" \"$value\"\n")
+        collect(b, term, offset, b"SAME-" + pid + b"-" + pid)
+        assert b.call("detach")
+        b.child.wait(timeout=5)
+        a.drop()
+        a = Connection(cmd)
+        third = select(a, True)
+        assert third["generation"] == 3 and third["terminals"] == second["terminals"]
+        assert a.call("endSession")
+        print("Switched the live and detached session, rejected stale recovery and retained the same shell")
+    finally:
+        for client in (a, b):
+            if client.child.poll() is None:
+                try:
+                    client.call("endSession")
+                except (EOFError, OSError, RuntimeError, TimeoutError):
+                    pass
+            client.drop()
+
+
+def experiment(cmd, folder, pause, overflow=False, expire=False, retention=28800):
     c = Connection(cmd)
     resume = None
     try:
         hello = c.call("attach", protocol=1, path=folder)
         resume = ticket(hello)
-        if retention != 1800:
+        if expire:
+            retention = 1800
+        if retention != hello["retention"]:
             assert c.call("setRetention", retention=retention) == retention
         assert hello["only"] == ""
         assert isinstance(c.call("list", path=".")["entries"], list)
@@ -177,11 +230,14 @@ if __name__ == "__main__":
     parser.add_argument("--binary", type=Path, default=ROOT / "out/faird")
     parser.add_argument("--pause", type=float, default=2.0)
     parser.add_argument("--overflow", action="store_true", help="Overflow the detached terminal ring")
+    parser.add_argument("--switch", action="store_true", help="Also switch a test session between two clients")
     lease = parser.add_mutually_exclusive_group()
-    lease.add_argument("--retention", type=int, choices=[1800, 14400, 28800, 86400, 604800], default=1800)
+    lease.add_argument("--retention", type=int, choices=[1800, 28800, 604800], default=28800)
     lease.add_argument("--expire", action="store_true", help="Wait for the real 30-minute lease to expire")
     parser.add_argument("folder")
     args = parser.parse_args()
     cmd = SSH + ["--", args.host, 'exec "$HOME/.fairedit/faird" --bridge'] if args.host else [str(args.binary), "--bridge"]
     pause = 1807 if args.expire else max(3 if args.overflow else 2, args.pause)
     experiment(cmd, args.folder, pause, args.overflow, args.expire, args.retention)
+    if args.switch:
+        switch_devices(cmd, str(Path(args.folder).resolve()) if not args.host else args.folder)

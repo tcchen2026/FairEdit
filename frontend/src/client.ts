@@ -7,6 +7,7 @@ export type Workspace = {
   only: string
   remote?: string
   resumed?: boolean
+  terminals?: TerminalView[]
   retention?: number
   serverVersion?: string
   clientVersion?: string
@@ -14,7 +15,22 @@ export type Workspace = {
 }
 export type Endpoint = { host: string; path: string; focus?: string; file?: boolean }
 export type Recent = { host: string | null; root: string; file: string | null; single: boolean }
-export type Selection = { path: string; picker?: number; file: boolean; focus?: string }
+export type TerminalView = { id: number; panel: boolean }
+export type Selection = { path: string; picker?: number; file: boolean; focus?: string; session?: number }
+export type SSHSession = {
+  key: number
+  root: string
+  only: string
+  remaining: number
+  terminals: number
+  current: boolean
+}
+export function sshSessions(picker?: number) {
+  return invoke<{ sessions: SSHSession[]; partial: boolean }>(
+    'ssh_sessions',
+    picker ? { picker } : { session: active },
+  )
+}
 export type RemotePage = Page & { dir: string; file?: string }
 
 export function recentEntries() {
@@ -59,6 +75,7 @@ export interface FileInfo {
   version: string
   readonly: boolean
   readOnlyReason?: string
+  logHint?: boolean
   image?: string
   ending?: string
 }
@@ -119,15 +136,15 @@ export function listen<T>(event: string, fn: (data: T) => void) {
 type OpenResult = Workspace | { open: string } | { focused: true } | null
 
 export async function selectWorkspace(
-  mode: 'file' | 'folder' | 'startup' | 'reconnect' | 'fresh' | 'recent' | 'choose',
+  mode: 'file' | 'folder' | 'startup' | 'reconnect' | 'reclaim' | 'fresh' | 'recent' | 'choose',
   options: { recent?: Recent; choice?: Selection },
   leave: () => Promise<boolean>,
 ) {
   const events = new Channel<Message>()
   let generation: number | undefined
-  let lost = false
+  let lost = ''
   events.onmessage = ({ event, data }) => {
-    if (event === 'disconnected') lost = true
+    if (event === 'disconnected') lost = String(data) || 'Connection closed'
     if (generation !== active || offline) return
     if (lost) offline = true
     messages.dispatchEvent(new CustomEvent(event, { detail: data }))
@@ -154,7 +171,7 @@ export async function selectWorkspace(
     active = generation
     // An SSH transport can disconnect after native activation but before its
     // reply arrives. Let the caller install this workspace before suspending it.
-    if (lost) setTimeout(() => events.onmessage({ event: 'disconnected', data: 'Connection closed' }), 0)
+    if (lost) setTimeout(() => events.onmessage({ event: 'disconnected', data: lost }), 0)
   }
   return ws
 }

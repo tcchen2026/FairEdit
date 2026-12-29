@@ -3,12 +3,27 @@
 export const page = 64 << 10
 export const wrap = 16 << 10
 
+export function logName(path: string) {
+  return /(?:\.log|(?:^|\/)(?:syslog|messages))(?:[.-]\d+)*$/i.test(path)
+}
+
 // Keep at least a fragment of context on both sides of a random jump.
 // The first and last windows stay inside the file.
 export function windowStart(position: number, size: number, bom: number, binary: boolean) {
   const unit = binary ? 16 : 4
   const center = Math.max(bom, Math.min(position - page / 2, size - page))
   return Math.ceil((center - bom) / unit) * unit + bom
+}
+
+// Reuse the intersection of the last window and the next tail. A burst
+// larger than the window costs one bounded read, regardless of the gap.
+export function tailWindow(size: number, bom: number, encoding: string, base: number, cached: Uint8Array) {
+  const start = windowStart(size - 1, size, Math.min(bom, size), false)
+  const offset = Math.max(Math.min(bom, size), start - (encoding.startsWith('UTF-') ? 4 : wrap))
+  const end = base + cached.length
+  const keep = base <= offset && end > offset && end <= size ? cached.subarray(offset - base) : null
+  const from = keep ? end : offset
+  return { start, offset, keep, from, length: size - from }
 }
 export type Row = { offset: number; text: string; ascii?: string; more?: boolean; bytes: number }
 export const hex = (n: number, digits: number) => n.toString(16).toUpperCase().padStart(digits, '0')

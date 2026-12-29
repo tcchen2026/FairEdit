@@ -1,4 +1,5 @@
 import { GitInfo, listen, rpc } from './client'
+import { ipad } from './ipad'
 import { copyText } from './clipboard'
 import type { Item } from './Menu'
 import { entryIcon, markBlockedEntry } from './icons'
@@ -11,7 +12,10 @@ import type { Review } from './DiffView'
 export class GitView {
   private history = new GitHistory((commit, status) => this.review({ kind: 'commit', commit, status }))
   private info: GitInfo = { available: false }
-  private list = new VirtualList(byId('changes'), 29, (entry: [string, string]) => this.row(...entry))
+  private readonly rowHeight = ipad ? 42 : 29
+  private list = new VirtualList(byId('changes'), this.rowHeight, (entry: [string, string]) =>
+    this.row(...entry),
+  )
   private symlinks = new Set<string>()
   private timer = 0
   private firstChange = 0
@@ -118,7 +122,7 @@ export class GitView {
         : 'No Git repository at this folder root.'
     byId('git-summary').textContent = message
     this.symlinks = new Set(info.symlinks ?? [])
-    byId('changes').style.setProperty('--changes-height', files.length * 29 + 'px')
+    byId('changes').style.setProperty('--changes-height', files.length * this.rowHeight + 'px')
     this.list.set(files)
     byId('uncommitted-count').textContent =
       info.partial && !files.length ? 'Partial' : String(files.length) + (info.partial ? '+' : '')

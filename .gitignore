@@ -7,3 +7,6 @@ src-tauri/gen/
 __pycache__/
 *.log
 .DS_Store
+ipad/generated/
+ipad/FairEdit.xcodeproj/
+ipad/Signing.xcconfig

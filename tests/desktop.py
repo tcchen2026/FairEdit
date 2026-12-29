@@ -114,6 +114,12 @@ def test(temp):
         time.sleep(0.2)
         key("ctrl+s")
         wait_for(lambda: source.read_text() == "export const initial = 1\nexport", "menu paste into editor")
+        key("ctrl+End", "shift+Home")
+        type_text("replacement")
+        key("ctrl+s")
+        wait_for(lambda: source.read_text() == "export const initial = 1\nreplacement",
+                 "first character of a backwards selection replacement")
+        key("ctrl+z")
         key("ctrl+z")
         key("ctrl+End")
         type_text("// saved from the desktop")
@@ -129,8 +135,19 @@ def test(temp):
         type_text("in memory")
 
         def windows():
-            return set(xdo("search", "--all", "--onlyvisible", "--pid", str(app.pid),
-                           "--class", "^Fairedit$").splitlines())
+            # GTK tooltips share the process and class. Hovering over Close
+            # can leave one visible after its workspace has already closed.
+            ids = xdo("search", "--all", "--onlyvisible", "--pid", str(app.pid),
+                      "--class", "^Fairedit$").splitlines()
+            result = set()
+            for child in ids:
+                try:
+                    if xdo("getwindowname", child).endswith("FairEdit"):
+                        result.add(child)
+                except RuntimeError as error:
+                    if "BadWindow" not in str(error):
+                        raise
+            return result
 
         def second_window():
             return next(iter(windows() - {window}), None)

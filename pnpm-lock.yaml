@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  monaco-editor@0.55.1: 3e92c687fc3ada73c808c531bae1afc34be4cf3952f9f1e63fdad38fe7f228d5
+
 importers:
 
   .:
@@ -28,7 +31,7 @@ importers:
         version: 14.0.0
       monaco-editor:
         specifier: 0.55.1
-        version: 0.55.1
+        version: 0.55.1(patch_hash=3e92c687fc3ada73c808c531bae1afc34be4cf3952f9f1e63fdad38fe7f228d5)
     devDependencies:
       playwright-core:
         specifier: 1.66.1
@@ -696,7 +699,7 @@ snapshots:
 
   marked@14.0.0: {}
 
-  monaco-editor@0.55.1:
+  monaco-editor@0.55.1(patch_hash=3e92c687fc3ada73c808c531bae1afc34be4cf3952f9f1e63fdad38fe7f228d5):
     dependencies:
       dompurify: 3.2.7
       marked: 14.0.0

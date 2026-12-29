@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -67,11 +68,30 @@ type terminal struct {
 	history byteHistory
 	link    *displayLink
 	exited  bool
+	panel   bool
 }
 type terminals struct {
 	mu   sync.Mutex
 	next int
 	tabs map[int]*terminal
+}
+
+// Only IDs and layout cross devices. Each new view subscribes separately
+// using the regular replay and acknowledgement protocol.
+type terminalView struct {
+	ID    int  `json:"id"`
+	Panel bool `json:"panel"`
+}
+
+func (ts *terminals) views() []terminalView {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	views := make([]terminalView, 0, len(ts.tabs))
+	for id, t := range ts.tabs {
+		views = append(views, terminalView{id, t.panel})
+	}
+	slices.SortFunc(views, func(a, b terminalView) int { return a.ID - b.ID })
+	return views
 }
 
 func terminalDimensions(a Args) (cols, rows int) {
@@ -86,7 +106,14 @@ func (ts *terminals) start(w *workspace, a Args) (M, error) {
 		return nil, errors.New("workspace disconnected")
 	default:
 	}
-	if len(ts.tabs) >= 6 {
+	panel := a.Kind == "panel"
+	used := 0
+	for _, other := range ts.tabs {
+		if other.panel == panel {
+			used++
+		}
+	}
+	if (panel && used != 0) || (!panel && used >= 5) {
 		return nil, errors.New("terminal limit reached")
 	}
 	if ts.tabs == nil {
@@ -98,7 +125,7 @@ func (ts *terminals) start(w *workspace, a Args) (M, error) {
 	}
 	ts.next++
 	id := ts.next
-	t := &terminal{process: process}
+	t := &terminal{process: process, panel: panel}
 	ts.tabs[id] = t
 	result, err := ts.bind(w, t, id, 0)
 	go t.drain()

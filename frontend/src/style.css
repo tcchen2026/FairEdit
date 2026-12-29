@@ -793,6 +793,11 @@ main {
 .file-tab[data-state='W'] .tab-state {
   color: var(--green);
 }
+.tab-disk {
+  flex: none;
+  color: var(--red);
+  font-weight: 700;
+}
 .tab.active {
   background: var(--bg);
   color: var(--em);
@@ -1022,6 +1027,20 @@ footer .busy {
 .terminal-host .xterm .xterm-viewport {
   background-color: var(--bg);
 }
+.terminal-host .xterm-screen.has-path {
+  cursor: pointer;
+}
+.terminal-path {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.terminal-path i {
+  position: absolute;
+  margin-top: -2px;
+  border-bottom: 1px solid var(--accent);
+}
 #terminal-tabs,
 .terminal-page {
   position: absolute;
@@ -1049,6 +1068,29 @@ footer .busy {
 .readerTools button svg {
   width: 15px;
   height: 15px;
+}
+.readerTools .follow {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  gap: 5px;
+}
+.readerTools .follow[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--accent);
+  border-color: currentColor;
+}
+.readerTools .follow[aria-pressed='true']::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.follow-note {
+  color: var(--yellow);
+}
+.follow-note:empty {
+  display: none;
 }
 .readerTools label {
   padding-left: 7px;

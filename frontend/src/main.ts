@@ -27,5 +27,6 @@ try {
     () => (app ? app.quit() : win.destroy()),
     (root, file) => app?.revealFile(root, file),
     (ports) => app?.ports.update(ports),
+    (session) => app?.selectSession(session),
   )
 }

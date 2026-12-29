@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -31,6 +32,8 @@ type Args struct {
 	Full                                                      bool
 	Protocol                                                  int
 	SessionID, Ticket                                         string
+	Generation                                                uint64
+	Account                                                   bool
 	Sequence                                                  uint64
 	Path, Text, Query, Token, Version, Encoding, Cursor, Kind string
 	To                                                        string
@@ -38,6 +41,8 @@ type Args struct {
 	Bytes                                                     []byte
 	Paths                                                     []string
 	Offset                                                    int64
+	AppendLimit                                               *int64
+	LogHint                                                   bool
 	Rows, Cols, Terminal, Length, Retention                   int
 	Regex, CaseSensitive, Hex, Normalize, Hidden, HomeOnly    bool
 }
@@ -89,7 +94,10 @@ type workspace struct {
 	root        *os.Root
 	output      chan M
 	done        chan struct{}
+	stop        sync.Once
 	remote      bool
+	sessionList func() (M, error)
+	moved       atomic.Bool
 	lease       time.Duration
 	files       sync.Mutex
 	cursors     map[string]*cursor
@@ -256,6 +264,11 @@ func (w *workspace) dispatch(op string, a Args) (any, error) {
 		return M{"root": w.base, "name": filepath.Base(w.base), "only": w.only}, nil
 	case "ping":
 		return true, nil
+	case "sessions":
+		if w.sessionList == nil {
+			return nil, errors.New("Session listing requires SSH.")
+		}
+		return w.sessionList()
 	case "readSettings", "saveSettings":
 		return w.settings(a, op == "saveSettings")
 	case "open":
@@ -320,7 +333,7 @@ func (w *workspace) close() {
 }
 
 func (w *workspace) detach() {
-	close(w.done)
+	w.stop.Do(func() { close(w.done) })
 	w.cancelSearch("")
 	w.terms.detach(w)
 	w.git.close()
@@ -342,7 +355,7 @@ func (w *workspace) detach() {
 // the save lock survive reconnects. Never deliver a late reply on a new link.
 // A user keeps a detached session for one of these durations, in seconds.
 func validRetention(seconds int) bool {
-	return slices.Contains([]int{1800, 14400, 28800, 86400, 604800}, seconds)
+	return slices.Contains([]int{1800, 28800, 604800}, seconds)
 }
 
 func (w *workspace) serve(r io.Reader, out io.Writer, conn *net.UnixConn) bool {
@@ -354,7 +367,11 @@ func (w *workspace) serve(r io.Reader, out io.Writer, conn *net.UnixConn) bool {
 		writing.Lock()
 		defer writing.Unlock()
 		if conn != nil {
-			conn.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			timeout := 15 * time.Second
+			if w.moved.Load() {
+				timeout = 300 * time.Millisecond
+			}
+			conn.SetWriteDeadline(time.Now().Add(timeout))
 		}
 		return writeFrame(out, m)
 	}
@@ -366,12 +383,22 @@ func (w *workspace) serve(r io.Reader, out io.Writer, conn *net.UnixConn) bool {
 			case m := <-w.output:
 				if write(m) != nil {
 					if conn != nil {
+						// A slow or sleeping peer can leave the reader blocked
+						// enqueueing a reply behind a full output queue.
+						w.stop.Do(func() { close(w.done) })
 						conn.Close()
 						return
 					}
 					os.Exit(1)
 				}
 			}
+		}
+	}()
+	// Send the final notice through the same writer as regular replies.
+	// An old device that misses it will get the same result on auto-resume.
+	defer func() {
+		if w.moved.Load() {
+			_ = write(M{"id": 0, "event": "sessionMoved", "data": true})
 		}
 	}()
 	// Reserve independent slots for interactive operations.
@@ -382,7 +409,7 @@ func (w *workspace) serve(r io.Reader, out io.Writer, conn *net.UnixConn) bool {
 			conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		}
 		var q request
-		if readFrame(reader, &q) != nil {
+		if w.moved.Load() || readFrame(reader, &q) != nil || w.moved.Load() {
 			return false
 		}
 		// Only the connection reader changes the lease. A following detach

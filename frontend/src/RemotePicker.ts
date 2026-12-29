@@ -4,6 +4,7 @@ import { entryIcon, fileIcon, icon, markBlockedEntry } from './icons'
 import { FolderPages } from './pages'
 import { remoteChoice, remoteJoin } from './Recent'
 import { VirtualList } from './VirtualList'
+import { ipad } from './ipad'
 
 const button = (id: string) => byId<HTMLButtonElement>('picker-' + id)
 
@@ -12,7 +13,7 @@ export class RemotePicker {
   private path = byId<HTMLInputElement>('picker-path')
   private hidden = byId<HTMLInputElement>('picker-hidden')
   private list = byId('picker-list')
-  private rows = new VirtualList(this.list, 30, (entry: Entry, i) => this.row(entry, i))
+  private rows = new VirtualList(this.list, ipad ? 44 : 30, (entry: Entry, i) => this.row(entry, i))
   private id = 0
   private borrowed = false
   private request = 0
@@ -89,8 +90,11 @@ export class RemotePicker {
           this.path.disabled = false
           for (const btn of byId('picker-places').querySelectorAll('button')) btn.disabled = false
           this.navigate(initial)
-          this.path.focus()
-          this.path.select()
+          if (ipad) this.list.focus({ preventScroll: true })
+          else {
+            this.path.focus()
+            this.path.select()
+          }
         })
         .catch((e) => {
           if (!this.valid(id)) return

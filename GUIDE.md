@@ -4,6 +4,8 @@
 
 [Shortcuts](#shortcuts-and-themes) · [Settings](#settings) · [Search](#search) · [Files](#files-and-directories) · [Git and terminal](#git-and-terminal) · [Build and test](#build-and-test)
 
+The [iPad source build](ipad/README.md) opens Linux workspaces over SSH. Sign it on your Mac and install it directly on the iPad. Its keyboard controls and single-window session switching are described in the [iPad guide](ipad/README.md#input). Desktop installation and local workspace instructions below apply to Windows, macOS and Linux.
+
 ## Open a workspace
 
 | Desktop | Installation |
@@ -28,7 +30,7 @@ From a built checkout on Linux or macOS, run one of these commands.
 
 With no argument the welcome screen offers **Open File**, **Open Folder**, **Connect to SSH Host** and recent items. A single-file window can edit the selected file. Open a folder to browse its contents, search, inspect Git status and history, and run a shell. Selecting another file inside the folder opens a tab. Picking a local file outside the folder opens a separate window.
 
-Choose **File → New Window** or press **Ctrl+Shift+N** (**Cmd+Shift+N** on macOS) to open an empty window. Up to 32 windows share one FairEdit desktop process per operating system account. Each keeps its own tabs, terminals, SSH session and transfer.
+Choose **File → New Window** or press **Ctrl+Shift+N** (**Cmd+Shift+N** on macOS) to open an empty local window. An SSH window offers **New Window (SSH)** and **New Window (Local)**. The SSH choice opens the same host page as **Open Another Window in SSH** in the lower-left menu. The keyboard shortcut still opens a local window. Up to 32 windows share one FairEdit desktop process per operating system account.
 
 **Opening a folder again brings its window to the front.** An empty launcher closes after the switch. A window with a workspace stays open with its edits and terminals intact. Selecting a recent file from that folder also selects its tab. FairEdit asks about unsaved edits and running terminals only after you choose a different workspace that would replace the current one.
 
@@ -48,6 +50,8 @@ Each file tab shows its state next to the close button. Hover over the marker fo
 | W | Edited and saved in this tab | No |
 
 FairEdit allows three **R** tabs. Opening a fourth replaces the least recently viewed one in the same slot after the new file loads. Switching files updates recency without moving tabs. **Ctrl+Tab** follows the visible order. **Go Back** can reopen a replaced file.
+
+A separate **!** means the file changed on disk. Choose **Compare** in an editor to inspect the difference before reloading. A **?** means FairEdit could not check the file. Select the tab and choose **Retry**. Both marks leave the unsaved dot and your edits in place.
 
 Double-click a file in Explorer or its tab, or select **Keep Open** in the tab menu, to keep it. Creating or editing a file also keeps it open. Undoing all edits restores **K** or the previous **W**. A failed save leaves the dot in place. Clearing **Keep Open** on a clean tab returns it to **R** and retires the oldest **R** if needed. A separate lock indicates a read-only file. Terminal tabs have no file marker and never participate in replacement.
 
@@ -126,7 +130,7 @@ The color theme button switches between **Graphite** (default), **Black** (black
 
 Click **Local** in the lower-left corner. Select a host under **Recent Machines** or choose **Connect to SSH Host** and enter an OpenSSH alias such as `rpi` or `user@host`. With no history, the connection dialog opens directly.
 
-Leave the path blank to open the SSH host page. **Connected to** confirms the SSH connection. Choose a recent folder or file on the right or select **Open Remote Folder or File**. Cancelling the picker keeps the connection ready. The host page only lists items for this SSH alias. Supply a path in the dialog to open a folder or file directly.
+Leave the path blank to open the SSH host page. **Connected to** confirms the SSH connection. Choose an active session, a recent folder or file for this SSH alias, or **Open Remote Folder or File**. Cancelling the picker keeps the connection ready. Supply a path in the dialog to open a folder or file directly.
 
 Relative paths start in the remote home directory. The installation checkbox permits first-time setup at `~/.fairedit/faird`. Older managed servers update automatically. Connecting replaces an empty launcher. If a local workspace is open, the SSH connection opens beside it. The remote status button shows **SSH: host**.
 
@@ -148,10 +152,18 @@ The picker lists recent folders and files for the current host. **Ctrl+O** and *
 - `--probe-ssh HOST` reports Windows with unknown CPU from the handshake, or uses `uname` on other hosts to report Linux, macOS or FreeBSD and the architecture. It never installs or starts `faird`. Only Linux supports remote workspaces.
 - The Linux host needs a writable private home, a working `/tmp` and ordinary tools including `od` or `hexdump`, `stat`, `gzip`, `sha256sum` and `mktemp`. The desktop includes x86-64, x86, ARM64, ARMv6/v7, MIPS32 in both byte orders, MIPS64 little-endian and LoongArch64. No additional server downloads, Go, Git or root privileges are required.
 - Use `--install` for first-time CLI deployment. An older managed server upgrades on the next new connection, even without `--install`. The installer checks the uploaded binary and refuses to overwrite an unmanaged file. The private directory and executable use mode `0700`. There is no listening TCP service or login policy change.
-- Click the **SSH** button at the lower left to set how long the current session stays alive after a disconnect. Choose **30 minutes**, **4 hours** (default), **8 hours**, **1 day** or **7 days**. The check mark shows the server-confirmed value. Reconnecting preserves it. A new session starts at 4 hours, or at 30 minutes if the host still runs an older service.
+- Use the lower-left **SSH** menu or the SSH sidebar to choose **30 minutes**, **8 hours** (default) or **7 days**. This sets how long the server keeps the current session after a disconnect. The check mark shows the server-confirmed value. Reconnecting or switching devices preserves it.
 - **Disconnect & Keep Session** pauses reconnection. Use **Reconnect** from the banner or the status menu. Unexpected loss starts automatic retries. Keep the window open. The timer starts when the host detects the disconnect. Each terminal keeps running and buffers its own last 2 MiB. A gap is reported if output exceeds that capacity.
-- The same window keeps unsaved text and cursor state. Save operations and keystrokes with uncertain delivery are never replayed. Check the remote file before retrying an interrupted save. **Start New Session** creates a fresh backend if the original expires. **Close Remote Connection** returns to an empty local window.
-- The resume ticket exists only in native process memory. Closing a connected window ends the session. Closing a disconnected window loses the ticket. A reboot, shell exit or host policy that kills logged-out processes can stop the terminal early.
+- The same window keeps unsaved text and cursor state. On reconnect, FairEdit checks all unsaved files first, even with a terminal or diff in front. Check the [tab markers](#browsing-tabs) before retrying an interrupted save. FairEdit never replays uncertain saves or keystrokes. **Start New Session** creates a fresh backend if the original expires and checks the retained drafts again. **Close Remote Connection** returns to an empty local window.
+- Closing a connected window ends its session. Closing a disconnected window leaves the session available until it expires. A reboot, shell exit or host policy that kills logged-out processes can stop the terminal early.
+
+### Continue on another device
+
+Connect to the same Linux account on the same server. **Active Sessions** appears above **Recent** on the host page and in the lower-left **SSH** menu. **Detached** sessions come first, in order of time left. For example, **Expires in 29m 58s** counts down locally. Refresh to check the latest status. Viewing the list never extends a session.
+
+Select a row to continue with its workspace and running terminals. You can choose a **Connected** session even if you just closed the lid on your other computer. Only one device controls a session at a time. The previous window stops retrying and keeps your edits. Click **Reconnect** there to switch back.
+
+The session list covers the Linux account across devices and SSH aliases. Anyone signed in as that account can continue its FairEdit sessions. Unsaved text, editor tabs, terminal names and port forwards stay on the device where you created them. Save a draft before switching if you need it on the other device. Selecting a session from an open workspace leaves that workspace intact and opens or focuses a separate SSH window.
 
 ![Remote Markdown preview with Git decorations and the SSH status button](docs/ssh.png)
 
@@ -234,6 +246,14 @@ Right-click an Explorer row to create a file or folder, rename, move or delete. 
 - Hex View displays 16 bytes per row with hex and ASCII columns. The address field accepts hexadecimal offsets. Ctrl+Home and Ctrl+End jump to the ends of a file. In-file search runs in the backend and can resume after a four-second scan budget.
 - Ordinary saves verify the original version, write a temporary sibling, preserve encoding, BOM, mode and user attributes, then replace the original. Saving mixed line endings requires confirmation. The editor protects hard links, lossy decodes and unsupported permissions or attributes. A concurrent writer can still race the final version check and rename.
 
+### Follow a growing log
+
+In the read-only **Large File** viewer, **Follow End** shows the latest lines and scrolls as the file grows. It starts automatically for `.log` files, `syslog`, `messages` and common numbered rotations. FairEdit also looks for repeated timestamps or severity levels near the start of the file, including syslog and JSON log prefixes. Opening a search result takes you to the match. Turn on **Follow End** yourself for other large text files. Small editable files and Hex View keep their usual behavior.
+
+Scroll up, select text, start a search or click **Follow End** to pause. You can page through and search the bytes available when you paused while the writer keeps appending. Click **Follow End** again or press **Ctrl+End** in the paused viewer to catch up. Switching tabs or disconnecting stops background reads. Returning to a following tab or reconnecting resumes at the latest end.
+
+FairEdit reads only the latest 64 KiB plus a small decoding overlap. If a burst exceeds the window, **Skipped** reports the gap. You can still page back through earlier data. A smaller file starts a new window, even if the file is temporarily empty. Follow End assumes all other changes are appends. If a writer replaces data without an observable decrease in size, choose **File → Reopen from Disk** for a fresh view.
+
 ## Git and terminal
 
 A separate `faird --git-server` process reads Git data directly. The application does not invoke Git, libgit2, repository hooks or external filters to compute status. A stalled worker has a three-second deadline. Git changes normally coalesce for five seconds with a 30-second maximum delay.
@@ -261,6 +281,7 @@ Open a folder to start shells on that workspace's host. The terminal icon below 
 - Use **Ctrl+Shift+T**, Shift-click the icon or click the terminal plus button for another shell. Double-click a terminal tab to rename it. Right-click the sidebar icon for a list of sessions.
 - Keep an interactive agent in one tab while working on code in another. **Ctrl+Tab** and **Ctrl+Shift+Tab** switch between files and terminals. Hidden terminals keep running. Closing a terminal tab asks for confirmation. Typing `exit` also ends that shell.
 - **Ctrl+J** shows or hides a separate bottom terminal for debugging beside the editor. Its trash button ends just that shell. Each workspace has room for five terminal tabs and one bottom terminal.
+- Hold **Ctrl** (**Cmd** on macOS) and click a path in either terminal to open a file or reveal a folder. Try `src/main.ts:12:4` to jump to line 12, column 4. Relative paths start at the open workspace folder even after a shell `cd`. Absolute paths must be inside that folder. URLs, parent traversal and symbolic links cannot open outside files.
 - Right-click in either terminal for **Copy** and **Paste**. Copy needs a selection or text offered by the running program. Paste needs a connected, ready shell and happens only when you choose it. The menu also opens while a program handles mouse input. That program never receives the right button.
 - Copy and paste with **Ctrl+C** and **Ctrl+V** on Windows, **Cmd+C** and **Cmd+V** on macOS, or **Ctrl+Shift+C** and **Ctrl+Shift+V** on Linux. On Windows, **Ctrl+C** still interrupts the program when no terminal text is selected. **Shift+Insert** also pastes on Windows and Linux.
 - Some full-screen programs, such as Claude Code over SSH, handle dragging themselves and offer the selected text to the terminal. FairEdit holds it until you copy it. Typing or clicking in the terminal discards it. Terminal output can neither change nor read your clipboard. To select in the terminal instead, hold **Shift** while you drag, or **Option** on macOS.
@@ -294,7 +315,7 @@ python3 -B tests/workspace.py
 python3 -B tests/installer.py
 python3 -B tests/release.py
 python3 -B tests/macos.py
-python3 -B tests/ssh.py .
+python3 -B tests/ssh.py --switch .
 cargo test --workspace --locked --manifest-path src-tauri/Cargo.toml
 python3 -B tests/desktop.py
 python3 -B tests/ports.py
@@ -310,10 +331,10 @@ To run the optional SSH integration tests, use a test host with an installed bac
 
 ```sh
 python3 -B tests/ssh.py --host rpi --overflow /tmp
-python3 -B tests/ssh.py --host rpi --retention 28800 /tmp
+python3 -B tests/ssh.py --host rpi --retention 604800 /tmp
 python3 -B tests/remote_desktop.py --host rpi
 # Optional real-time checks, each taking about half an hour
-python3 -B tests/ssh.py --host rpi --pause 1770 /tmp
+python3 -B tests/ssh.py --host rpi --retention 1800 --pause 1770 /tmp
 python3 -B tests/ssh.py --host rpi --expire /tmp
 ```
 

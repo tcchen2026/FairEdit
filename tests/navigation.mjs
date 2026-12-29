@@ -4,6 +4,8 @@ import { createServer } from 'vite'
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { checkReader } from './reader.mjs'
+import { checkSessions, checkTerminalPaths } from './sessions.mjs'
 
 const server = await createServer({
   root: 'frontend',
@@ -37,7 +39,7 @@ async function open(remote, platform = 'Linux x86_64') {
       Object.defineProperty(navigator, 'platform', { value: platform })
       let serial = 0
       let shell = 0
-      let retention = 14400
+      let retention = 28800
       const sequences = new Map()
       window.pty = (id, text) => {
         const sequence = (sequences.get(id) || 0) + text.length
@@ -95,6 +97,10 @@ async function open(remote, platform = 'Linux x86_64') {
         invoke: async (cmd, a = {}) => {
           window.calls.push({ cmd, args: a })
           if (cmd === 'connection_info') return remote ? { host, path: '' } : null
+          if (cmd === 'ssh_sessions') {
+            if (!remote || (!a.picker && !a.session)) throw new Error('No SSH connection')
+            return structuredClone({ sessions: window.sessions ?? [], partial: !!window.partial })
+          }
           if (cmd === 'settings') {
             const scope = a.scope
             const readonly = !!remote && scope === 'user'
@@ -148,7 +154,9 @@ async function open(remote, platform = 'Linux x86_64') {
             if (a.mode === 'startup' && !remote) return null
             if (window.folderResult === 'existing') return { focused: true }
             if (window.folderResult === 'new') return { pending: (window.pending = ++serial) }
-            if (a.mode !== 'reconnect') retention = 14400
+            if (window.movedWhileAsleep && a.mode === 'reconnect') throw 'Session moved to another device.'
+            const resumed = a.mode === 'reconnect' || a.mode === 'reclaim'
+            if (!resumed) retention = 28800
             window.emit = (event, data) => a.events.onmessage({ event, data })
             const selected = a.choice?.path || a.recent?.root || workspace
             const only = a.choice?.file ? selected.split('/').at(-1) : a.recent?.single ? a.recent.file : ''
@@ -158,7 +166,8 @@ async function open(remote, platform = 'Linux x86_64') {
               name: current.split('/').pop(),
               only,
               session: ++serial,
-              resumed: a.mode === 'reconnect',
+              resumed,
+              terminals: a.choice?.session || resumed ? window.terminals : undefined,
               retention: remote ? retention : undefined,
               remote: remote ? host : undefined,
               serverVersion: remote ? 'v2026.12.21-abcdef' : undefined,
@@ -201,6 +210,8 @@ async function open(remote, platform = 'Linux x86_64') {
             return
           }
           if (cmd === 'request') {
+            if (window.readerRequest && ['open', 'stat', 'read', 'findInFile'].includes(a.op))
+              return window.readerRequest(a.op, a.args)
             if (a.op === 'updateRemoteService') {
               if (!remote) throw new Error('Local window cannot update a host')
               return true
@@ -218,7 +229,7 @@ async function open(remote, platform = 'Linux x86_64') {
             }
             if (a.op === 'termResume') {
               const id = a.args.terminal
-              if (sequences.get(id) !== a.args.sequence) throw new Error('Invalid resume offset')
+              if ((sequences.get(id) ?? 0) !== a.args.sequence) throw new Error('Invalid resume offset')
               window.pty(id, 'resumed-' + id + '\r\n')
               return { id, shell: '/bin/bash', sequence: sequences.get(id) }
             }
@@ -229,7 +240,7 @@ async function open(remote, platform = 'Linux x86_64') {
                 .map((f) => ({ ...f, name: f.name.slice(prefix.length) }))
               return { entries, cursor: '', skipped: 0 }
             }
-            if (a.op === 'inspectEntry') return { dir: false, count: 1, version: '1' }
+            if (a.op === 'inspectEntry') return { dir: a.args.path === 'src', count: 1, version: '1' }
             if (a.op === 'mkdir') workEntries.push(dir(a.args.path))
             if (a.op === 'create') workEntries.push(file(a.args.path))
             if (a.op === 'rename') {
@@ -395,7 +406,7 @@ async function open(remote, platform = 'Linux x86_64') {
                 ending: 'LF',
               }
             }
-            if (a.op === 'stat') return { size: '25', version: '1' }
+            if (a.op === 'stat') return window.statFile?.(a.args.path) ?? { size: '25', version: '1' }
           }
           return null
         },
@@ -616,6 +627,14 @@ try {
   await rightClickEditor()
   await choice('Copy').click()
   assert.equal(await clipboard(), 'buffer pasted\n')
+  // Reverse selections must reach the input element with ordered bounds.
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Shift+Home')
+  await page.keyboard.type('replacement')
+  await page.locator('#editor .view-lines').getByText('replacement', { exact: true }).waitFor()
+  await page.keyboard.press('Control+z')
+  await page.locator('#editor .view-lines').getByText('buffer pasted').waitFor()
   await rightClickEditor()
   await choice('Find').click()
   await page.locator('#editor .find-widget.visible').waitFor()
@@ -1359,20 +1378,24 @@ try {
   const retentionChoice = (name) => popup().getByText('Keep for ' + name, { exact: true })
   const checkRetention = async (name) => {
     await page.click('#endpoint')
+    assert.deepEqual(
+      await popup()
+        .getByText(/^Keep for /)
+        .allTextContents(),
+      ['Keep for 30 minutes', 'Keep for 8 hours', 'Keep for 7 days'],
+    )
     assert.equal(await retentionChoice(name).locator('svg').count(), 1)
     assert.equal(await popup().locator('button svg').count(), 1)
   }
-  await checkRetention('4 hours')
+  await checkRetention('8 hours')
   await page.evaluate(() => (window.refuseRetention = true))
-  await retentionChoice('1 day').click()
+  await retentionChoice('7 days').click()
   await page.locator('#message').getByText('Retention unavailable', { exact: false }).waitFor()
   await page.evaluate(() => (window.refuseRetention = false))
-  await checkRetention('4 hours')
+  await checkRetention('8 hours')
   for (const [name, seconds] of [
-    ['8 hours', 28800],
-    ['1 day', 86400],
     ['30 minutes', 1800],
-    ['4 hours', 14400],
+    ['8 hours', 28800],
     ['7 days', 604800],
   ]) {
     await retentionChoice(name).click()
@@ -1429,10 +1452,107 @@ try {
   await page.waitForSelector('#terminal-panel', { state: 'hidden' })
   await count(0)
   assert.equal(await page.locator('.terminal-host .xterm').count(), 0)
-  await checkRetention('4 hours')
+  await checkRetention('8 hours')
   await page.keyboard.press('Escape')
   console.log('Verified SSH session durations, failed changes, resume and fresh defaults')
   console.log('Restored every terminal independently and discarded input while offline')
+
+  // A foreground shell must not hide conflicting drafts on reconnect. Hold
+  // replies so a second disconnect can race the previous connection's checks.
+  await page.evaluate(() => window.addFiles(['a.txt', 'b.txt', 'c.txt', 'clean.txt', 'idle.txt']))
+  await page.keyboard.press('F5')
+  await openFile('idle.txt')
+  for (const file of ['a.txt', 'b.txt', 'c.txt']) {
+    await openFile(file)
+    await page.keyboard.type('draft-' + file)
+    await tabState(file, '●')
+  }
+  await page.click('#rail-term')
+  await activeTerminal().getByText('shell-4 ready').waitFor()
+  await page.evaluate(() => {
+    window.checks = []
+    window.statFile = (path) => new Promise((resolve) => window.checks.push({ path, resolve }))
+    window.emit('disconnected', 'Checking drafts')
+  })
+  await page.click('#retry-ssh')
+  await activeTerminal().getByText('resumed-4').waitFor()
+  assert.deepEqual(await page.evaluate(() => window.checks.map((c) => c.path)), ['c.txt', 'b.txt'])
+  await page.evaluate(() => {
+    window.statFile = (path) => {
+      if (path === 'b.txt') throw new Error('File unavailable')
+      return { version: path === 'a.txt' ? '2' : '1', size: '25' }
+    }
+    window.emit('disconnected', 'Checking drafts again')
+  })
+  await page.click('#retry-ssh')
+  const diskMark = (path) => fileTab(path).locator('.tab-disk')
+  await diskMark('a.txt').waitFor()
+  await diskMark('b.txt').waitFor()
+  await page.evaluate(() => window.checks.forEach((c) => c.resolve({ version: '3', size: '25' })))
+  const checkedFiles = () =>
+    page.evaluate(() => {
+      const last = window.calls.findLastIndex((c) => c.cmd === 'open_workspace')
+      return window.calls
+        .slice(last)
+        .filter((c) => c.args.op === 'stat')
+        .map((c) => c.args.args.path)
+    })
+  assert.deepEqual(await checkedFiles(), ['c.txt', 'b.txt', 'a.txt'])
+  assert.equal(await diskMark('a.txt').textContent(), '!')
+  assert.equal(await diskMark('b.txt').textContent(), '?')
+  assert.equal(await diskMark('c.txt').count(), 0)
+  assert.ok(await activeTerminal().isVisible())
+  await capture('reconnected-drafts')
+  await fileTab('a.txt').click()
+  await page.locator('#editor .view-line').filter({ hasText: 'draft-a.txt' }).waitFor()
+  await page.locator('#crumbs').getByText('Changed on disk · Compare').click()
+  await page.waitForSelector('#review .monaco-diff-editor')
+  await page.keyboard.press('Control+w')
+  await activeFile('a.txt')
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('gree')
+  await page.keyboard.press('Control+Space')
+  await page.waitForSelector('#editor .suggest-widget.visible .monaco-list-row')
+  await page.keyboard.press('Escape')
+  await fileTab('b.txt').click()
+  await page.locator('#crumbs').getByText('Could not check file · Retry').waitFor()
+  await page.evaluate(() => (window.statFile = undefined))
+  await page.locator('#crumbs .warning').click()
+  await diskMark('b.txt').waitFor({ state: 'detached' })
+  await openFile('clean.txt')
+  await page.evaluate(() => window.emit('disconnected', 'New session with drafts'))
+  await page.click('#endpoint')
+  await popup().getByText('Start New Session…').click()
+  await page.click('#prompt-confirm')
+  await diskMark('a.txt').waitFor({ state: 'detached' })
+  assert.deepEqual(await checkedFiles(), ['b.txt', 'a.txt', 'c.txt', 'clean.txt'])
+  for (const file of ['a.txt', 'b.txt', 'c.txt']) await tabState(file, '●')
+  await activeFile('clean.txt')
+  // An interrupted save may have reached the server. Check that file as soon
+  // as its stale acknowledgement retires, without replaying the write.
+  await fileTab('a.txt').click()
+  await page.evaluate(() => (window.delaySave = true))
+  await page.keyboard.press('Control+s')
+  await page.waitForFunction(() => !!window.commitSave)
+  await page.evaluate(() => {
+    window.statFile = (path) => ({ version: path === 'a.txt' ? '2' : '1', size: '25' })
+    window.emit('disconnected', 'Save interrupted')
+  })
+  await page.click('#retry-ssh')
+  await page.waitForFunction(() => document.querySelector('#endpoint').dataset.state === 'connected')
+  assert.deepEqual(await checkedFiles(), ['b.txt', 'c.txt'])
+  await page.evaluate(() => window.commitSave())
+  await diskMark('a.txt').waitFor()
+  await tabState('a.txt', '●')
+  assert.deepEqual(await checkedFiles(), ['b.txt', 'c.txt', 'a.txt'])
+  assert.equal(
+    await page.evaluate(
+      () => window.calls.filter((c) => c.args.op === 'save' && c.args.args.path === 'a.txt').length,
+    ),
+    1,
+  )
+  console.log('Rechecked drafts before the visible clean file, ignored late checks and kept unsaved edits')
+
   await open(false)
   await page.locator('#recent-start .recent-open').filter({ hasText: 'README.md' }).click()
   await activeFile('README.md')
@@ -1658,9 +1778,14 @@ try {
   await page.waitForSelector('#ssh-panel[data-state="connected"]')
   await page.waitForFunction(() => document.querySelectorAll('.port-row[data-state="open"]').length === 2)
   assert.equal((await portRequests('pause')).length, 1)
-  assert.equal(await page.inputValue('#ssh-keep'), '14400')
-  await page.selectOption('#ssh-keep', '28800')
-  await page.locator('#message').getByText('kept for 8 hours', { exact: false }).waitFor()
+  assert.deepEqual(await page.locator('#ssh-keep option').allTextContents(), [
+    '30 minutes',
+    '8 hours',
+    '7 days',
+  ])
+  assert.equal(await page.inputValue('#ssh-keep'), '28800')
+  await page.selectOption('#ssh-keep', '1800')
+  await page.locator('#message').getByText('kept for 30 minutes', { exact: false }).waitFor()
   await page.evaluate(() => (window.refusePorts = 'unknown operation "ports"'))
   await page.click('#ports-refresh')
   await page.locator('#ports-summary').getByText('Update the remote service', { exact: false }).waitFor()
@@ -1670,6 +1795,12 @@ try {
   await page.keyboard.press('Enter')
   await page.waitForSelector('#port-form')
   console.log('SSH ports opened, shared, failed, closed and resumed only on request')
+  await open(true)
+  await checkSessions(page, capture)
+  await open(true)
+  await checkTerminalPaths(page, capture)
+  await open(true)
+  await checkReader(page, capture)
   assert.deepEqual(errors, [])
   console.log('Settings, recent items, SSH browsing, file operations and transfer controls passed')
 } catch (error) {

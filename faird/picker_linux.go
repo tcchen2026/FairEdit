@@ -22,10 +22,16 @@ func selectRemote(in io.Reader, out io.Writer) (request, error) {
 		if err := readFrameLimit(in, &q, 16<<10); err != nil {
 			return q, err
 		}
-		if q.Op != "browse" || q.Args.Protocol != protocolVersion {
+		if q.Args.Protocol != protocolVersion || (q.Op != "browse" && q.Op != "sessions") {
 			return q, nil
 		}
-		page, err := picker.list(q.Args)
+		var page M
+		var err error
+		if q.Op == "sessions" {
+			page, err = listSessions(sessionDirectory())
+		} else {
+			page, err = picker.list(q.Args)
+		}
 		reply := M{"id": q.ID, "data": page}
 		if err != nil {
 			reply["error"] = err.Error()

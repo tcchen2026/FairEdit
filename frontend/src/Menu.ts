@@ -1,5 +1,6 @@
 import { byId, element } from './dom'
 import { icon } from './icons'
+import { ipad, shortcutLabel } from './ipad'
 
 export type Item =
   | null
@@ -18,7 +19,17 @@ export function bindMenus(items: (name: string) => Item[]) {
     if (focus) anchor?.focus()
     anchor = undefined
   }
-  const render = (choices: Item[], rect: Pick<DOMRect, 'left' | 'bottom' | 'top'>) => {
+  type Position = Pick<DOMRect, 'left' | 'bottom' | 'top'>
+  let origin: Position | undefined
+  const position = (rect: Position) => {
+    origin = rect
+    popup.style.left = Math.max(4, Math.min(rect.left, innerWidth - popup.offsetWidth - 4)) + 'px'
+    popup.style.top =
+      (rect.bottom + popup.offsetHeight + 8 > innerHeight
+        ? Math.max(4, rect.top - popup.offsetHeight - 4)
+        : rect.bottom + 4) + 'px'
+  }
+  const render = (choices: Item[], rect: Position) => {
     popup.replaceChildren()
     for (const choice of choices) {
       if (!choice) {
@@ -29,7 +40,7 @@ export function bindMenus(items: (name: string) => Item[]) {
       const btn = element('button', '', title)
       btn.setAttribute('role', 'menuitem')
       btn.disabled = !enabled
-      if (shortcut) btn.append(element('span', '', shortcut))
+      if (shortcut) btn.append(element('span', '', shortcutLabel(shortcut)))
       if (selected) btn.append(icon('check'))
       btn.onclick = () => {
         close()
@@ -38,11 +49,7 @@ export function bindMenus(items: (name: string) => Item[]) {
       popup.append(btn)
     }
     popup.hidden = false
-    popup.style.left = Math.max(4, Math.min(rect.left, innerWidth - popup.offsetWidth - 4)) + 'px'
-    popup.style.top =
-      (rect.bottom + popup.offsetHeight + 8 > innerHeight
-        ? Math.max(4, rect.top - popup.offsetHeight - 4)
-        : rect.bottom + 4) + 'px'
+    position(rect)
     const first = popup.querySelector<HTMLButtonElement>('button:enabled') ?? popup
     first.focus({ preventScroll: true })
   }
@@ -77,7 +84,12 @@ export function bindMenus(items: (name: string) => Item[]) {
     if (anchor && e.target !== anchor && !popup.contains(e.target as Node)) close()
   })
   window.addEventListener('blur', () => close())
-  window.addEventListener('resize', () => close())
+  window.addEventListener('resize', () => {
+    // Taking menu focus dismisses the iPad keyboard and resizes the whole view.
+    if (ipad && origin && anchor?.isConnected)
+      position(anchor.dataset.menu ? anchor.getBoundingClientRect() : origin)
+    else close()
+  })
   popup.tabIndex = -1
   popup.oncontextmenu = (e) => e.preventDefault()
   popup.onkeydown = (e) => {

@@ -79,15 +79,188 @@ type sessionFixture struct {
 func newSessionFixture(t *testing.T, lease time.Duration) *sessionFixture {
 	t.Helper()
 	dir := t.TempDir()
-	address := filepath.Join(dir, "test.sock")
+	return sessionAt(t, dir, "test.sock", lease)
+}
+
+func sessionAt(t *testing.T, dir, name string, lease time.Duration) *sessionFixture {
+	t.Helper()
+	address := filepath.Join(dir, name)
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &sessionFixture{t, address, dir, strings.Repeat("a", 32), make(chan error, 1)}
+	if len(name) == 32 {
+		s.id = name
+	}
 	t.Cleanup(func() { listener.Close() })
 	go func() { s.finished <- runSession(listener, s.id, lease) }()
 	return s
+}
+
+func TestAccountSessionsSwitchAndRecovery(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	first := sessionAt(t, dir, strings.Repeat("b", 32), retention)
+	second := sessionAt(t, dir, strings.Repeat("c", 32), retention)
+	a, hello := first.attach("", M{"account": true, "retention": 604800})
+	original := hello["data"].(M)
+	b, _ := second.attach("", M{"account": true})
+	if second.call(b, 2, "detach", nil)["data"] != true {
+		t.Fatal("detach")
+	}
+	b.Close()
+	// Listing through an attached workspace must also include the caller.
+	var rows []any
+	for until := time.Now().Add(time.Second); time.Now().Before(until); {
+		reply := first.call(a, 2, "sessions", nil)["data"].(M)
+		rows = reply["sessions"].([]any)
+		if len(rows) == 2 && rows[0].(M)["remaining"].(float64) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(rows) != 2 || rows[0].(M)["id"] != second.id || rows[0].(M)["remaining"] == float64(0) || rows[1].(M)["id"] != first.id {
+		t.Fatal("detached session should come first", rows)
+	}
+	for _, row := range rows {
+		if len(row.(M)) != 6 || row.(M)["ticket"] != nil {
+			t.Fatal("unexpected session fields")
+		}
+	}
+	move := M{"sessionID": first.id, "kind": "switch", "generation": 1}
+	next, joined := first.attach("", move)
+	if joined["error"] != nil {
+		t.Fatal(joined["error"])
+	}
+	updated := joined["data"].(M)
+	if updated["generation"] != float64(2) || updated["retention"] != float64(604800) ||
+		updated["ticket"] == original["ticket"] || updated["root"] != first.dir {
+		t.Fatal("incorrect handover")
+	}
+	var notice M
+	if err := readFrame(a, &notice); err != nil || notice["event"] != "sessionMoved" || notice["data"] != true {
+		t.Fatal("missing handover notice", err)
+	}
+	a.Close()
+	// A client that was asleep may miss the notice. Its normal retry is
+	// rejected without interrupting the new controller.
+	stale, reply := first.attach(original["ticket"].(string))
+	if reply["error"] != "Session moved to another device." {
+		t.Fatal("old automatic reconnect succeeded")
+	}
+	stale.Close()
+	oldSelection, reply := first.attach("", move)
+	if reply["error"] == nil {
+		t.Fatal("stale list selection succeeded")
+	}
+	oldSelection.Close()
+	if first.call(next, 3, "ping", nil)["data"] != true {
+		t.Fatal("new device was interrupted")
+	}
+	if first.call(next, 4, "detach", nil)["data"] != true {
+		t.Fatal("detach after move")
+	}
+	next.Close()
+	back, reply := first.attach("", M{"kind": "switch", "sessionID": first.id})
+	if reply["error"] != nil || reply["data"].(M)["generation"] != float64(3) {
+		t.Fatal("manual reconnect failed")
+	}
+	first.call(back, 5, "endSession", nil)
+	first.wait(time.Second)
+	last, reply := second.attach("", M{"kind": "switch", "sessionID": second.id, "generation": 1})
+	if reply["error"] != nil {
+		t.Fatal("could not open detached session")
+	}
+	second.call(last, 2, "endSession", nil)
+	second.wait(time.Second)
+	summary, err := listSessions(dir)
+	if err != nil || len(summary["sessions"].([]sessionSummary)) != 0 {
+		t.Fatal("closed session was listed", err)
+	}
+}
+
+func TestPrivateSessionAndExpiry(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := sessionAt(t, dir, strings.Repeat("d", 32), 250*time.Millisecond)
+	c, _ := s.attach("")
+	list, err := listSessions(dir)
+	if err != nil || len(list["sessions"].([]sessionSummary)) != 0 {
+		t.Fatal("private session in account list", err)
+	}
+	denied, reply := s.attach("", M{"kind": "switch", "sessionID": s.id})
+	if reply["error"] == nil {
+		t.Fatal("private session was shared")
+	}
+	denied.Close()
+	s.call(c, 2, "detach", nil)
+	c.Close()
+	for range 6 {
+		time.Sleep(50 * time.Millisecond)
+		listSessions(dir)
+	}
+	s.wait(150 * time.Millisecond)
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listSessions(dir); err == nil {
+		t.Fatal("accepted a public session directory")
+	}
+}
+
+func TestDetachedCountdownDoesNotRenewSession(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := sessionAt(t, dir, strings.Repeat("e", 32), 1500*time.Millisecond)
+	c, _ := s.attach("", M{"account": true})
+	s.call(c, 2, "detach", nil)
+	c.Close()
+	seen := make(map[int]bool)
+	until := time.Now().Add(3 * time.Second)
+	for time.Now().Before(until) {
+		page, err := listSessions(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := page["sessions"].([]sessionSummary)
+		if len(rows) == 0 {
+			break
+		}
+		seen[rows[0].Remaining] = true
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !seen[2] || !seen[1] {
+		t.Fatal("missing countdown", seen)
+	}
+	s.wait(time.Second)
+}
+
+func TestSwitchWhenOldDeviceStopsReading(t *testing.T) {
+	s := newSessionFixture(t, retention)
+	old, _ := s.attach("", M{"account": true})
+	// Stop draining the socket and fill the old attachment's reply queue.
+	// Its reader must still exit when a write to the old device times out.
+	var packet bytes.Buffer
+	if err := writeFrame(&packet, request{ID: 2, Op: "cancelSearch"}); err != nil {
+		t.Fatal(err)
+	}
+	old.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+	if n, err := old.Write(bytes.Repeat(packet.Bytes(), 4096)); n == 0 || (err != nil && !os.IsTimeout(err)) {
+		t.Fatal("could not queue old replies", n, err)
+	}
+	next, reply := s.attach("", M{"kind": "switch", "sessionID": s.id, "generation": 1})
+	if reply["error"] != nil || s.call(next, 2, "ping", nil)["data"] != true {
+		t.Fatal("old device blocked the new controller", reply["error"])
+	}
+	s.call(next, 3, "endSession", nil)
+	s.wait(time.Second)
 }
 
 func (s *sessionFixture) call(c net.Conn, id uint64, op string, args M) M {
@@ -274,7 +447,7 @@ func TestRemoteUploadEndsAtDisconnect(t *testing.T) {
 }
 
 func TestDetachedSessionExpires(t *testing.T) {
-	if retention != 30*time.Minute {
+	if retention != 8*time.Hour {
 		t.Fatal("unexpected lease")
 	}
 	s := newSessionFixture(t, 250*time.Millisecond)
@@ -308,14 +481,14 @@ func TestSessionRetentionFollowsWorkspace(t *testing.T) {
 	c, msg := s.attach("")
 	info := msg["data"].(M)
 	ticket := info["ticket"].(string)
-	if info["retention"] != float64(1800) {
+	if info["retention"] != float64(28800) {
 		t.Fatal("incorrect initial retention")
 	}
-	for i, seconds := range []int{28800, 14400, 86400, 604800, 1800} {
+	for i, seconds := range []int{1800, 604800, 28800} {
 		if s.call(c, 2, "setRetention", M{"retention": seconds})["data"] != float64(seconds) {
 			t.Fatalf("could not select %d seconds", seconds)
 		}
-		for _, invalid := range []int{0, -1, 1, 1799, 3600, 604801} {
+		for _, invalid := range []int{0, -1, 1, 1799, 3600, 14400, 86400, 604801} {
 			if s.call(c, 3, "setRetention", M{"retention": invalid})["error"] == nil {
 				t.Fatalf("accepted %d", invalid)
 			}
@@ -334,8 +507,15 @@ func TestSessionRetentionFollowsWorkspace(t *testing.T) {
 }
 
 func TestNewSessionUsesRequestedRetention(t *testing.T) {
-	// Earlier clients send nothing and expect 30 minutes.
-	for asked, want := range map[int]float64{0: 1800, 14400: 14400, 604800: 604800, 3600: 1800, -1: 1800} {
+	for _, invalid := range []int{-1, 3600, 14400, 86400} {
+		s := newSessionFixture(t, retention)
+		_, msg := s.attach("", M{"retention": invalid})
+		if msg["error"] == nil {
+			t.Fatalf("accepted %d seconds for a new session", invalid)
+		}
+		s.wait(time.Second)
+	}
+	for asked, want := range map[int]float64{0: 28800, 1800: 1800, 28800: 28800, 604800: 604800} {
 		s := newSessionFixture(t, retention)
 		c, msg := s.attach("", M{"retention": asked})
 		info := msg["data"].(M)
@@ -344,7 +524,7 @@ func TestNewSessionUsesRequestedRetention(t *testing.T) {
 		}
 		c.Close()
 		// Only setRetention can change a session that already exists.
-		c, msg = s.attach(info["ticket"].(string), M{"retention": 86400})
+		c, msg = s.attach(info["ticket"].(string), M{"retention": 1800})
 		if got := msg["data"].(M)["retention"]; got != want {
 			t.Errorf("resume changed %v to %v", want, got)
 		}

@@ -1,5 +1,6 @@
 import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js'
 import 'monaco-editor/esm/vs/editor/editor.all.js'
+import { getDefaultHoverDelegate } from 'monaco-editor/esm/vs/base/browser/ui/hover/hoverDelegateFactory.js'
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker.js?worker'
 import { FileInfo, nameOf } from './client'
 import { themes, Theme } from './theme'
@@ -114,9 +115,11 @@ export type Doc = FileInfo & {
   // A dirty tab displays a dot until saved or undone. Unkept tabs display R.
   kept?: 'K' | 'W'
   lastUse: number
-  stale: boolean
+  disk?: 'changed' | 'unknown'
   saving?: boolean
   anchor?: number
+  // A paused log keeps its byte limit for browsing and search.
+  follow?: boolean
   preview?: boolean
   previewTop?: number
 }
@@ -249,6 +252,11 @@ export function compareWithDisk(
   draft: string,
   split: boolean,
 ) {
+  // Monaco 0.55 replaces the shared hover factory with each new editor.
+  // Bind the lazy defaults to the permanent editor before a disposable diff
+  // can own them. Otherwise the first suggestion after closing it can fail.
+  getDefaultHoverDelegate('mouse')
+  getDefaultHoverDelegate('element')
   const viewer = monaco.editor.createDiffEditor(host, {
     automaticLayout: true,
     originalEditable: false,

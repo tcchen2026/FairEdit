@@ -11,6 +11,7 @@ mod ports;
 mod protocol;
 mod recent;
 mod remote;
+mod service;
 mod settings;
 mod ssh;
 mod transfer;
@@ -83,6 +84,7 @@ struct Opening {
     next: Active,
     info: Value,
     focus: Option<String>,
+    joining: bool,
 }
 
 impl Active {
@@ -186,6 +188,24 @@ async fn connect_host(
 async fn remote_picker(desktop: Caller, picker: u64, action: String, args: Value) -> Reply {
     let remote = desktop.remote.as_ref().ok_or("No SSH host.")?;
     remote.browse(picker, &action, args).await
+}
+
+#[tauri::command]
+async fn ssh_sessions(desktop: Caller, picker: Option<u64>, session: Option<u64>) -> Reply {
+    let remote = desktop.remote.as_ref().ok_or("No SSH host.")?;
+    match (picker, session) {
+        (Some(id), None) => {
+            let browser = remote.browser(id)?;
+            remote.sessions(&browser, None).await
+        }
+        (None, Some(id)) => {
+            let active = desktop.active(id)?;
+            remote
+                .sessions(&active.connection, active.attachment.as_deref())
+                .await
+        }
+        _ => Err("Select a connected SSH host.".into()),
+    }
 }
 
 enum Pick {
@@ -362,8 +382,7 @@ impl Opening {
         }
         // The picker, connection and confirmation can all take time. Check
         // ownership again at publication, including after a close prompt.
-        let claim = windows::claim(window, self.folder(), self.focus.as_deref());
-        match claim {
+        match windows::claim(window, self.folder(), self.focus.as_deref(), self.joining) {
             Ok(true) => {
                 desktop.activate(self.next, history);
                 Ok(self.info)
@@ -412,6 +431,7 @@ async fn open_workspace(
     let previous = desktop.backend.lock().unwrap().clone();
     let app = window.app_handle();
     let restoring = desktop.remote.is_some() && mode != "choose" && previous.is_some();
+    let mut joining = false;
     let (connection, info, attachment, focus) = if let Some(remote) = &desktop.remote {
         if restoring && previous.as_ref().is_some_and(|b| !b.connection.closed()) {
             return Err("Already connected.".into());
@@ -435,14 +455,35 @@ async fn open_workspace(
         {
             return Err("Invalid remote file.".into());
         }
-        if !restoring
+        let selected = if mode == "choose" {
+            choice
+                .as_ref()
+                .and_then(|s| s.session)
+                .map(|key| remote.choice(key))
+                .transpose()?
+        } else if mode == "startup" && previous.is_none() {
+            remote.selected.clone()
+        } else {
+            None
+        };
+        if let Some(s) = &selected {
+            if previous.is_some() || focus.is_some() {
+                return Err("Choose the session in a new SSH window.".into());
+            }
+            if windows::focus_session(app, &remote.target.host, &s.id)? {
+                return Ok(json!({"focused":true}));
+            }
+            joining = true;
+        } else if !restoring
             && !file
             && windows::focus_existing(app, desktop.host(), path, focus.as_deref())?
         {
             return Ok(json!({"focused":true}));
         }
         let ticket = previous.as_ref().and_then(|b| b.attachment.as_deref());
-        let (connection, info, attachment) = remote.connect(events, &mode, choice, ticket).await?;
+        let (connection, info, attachment) = remote
+            .connect(events, &mode, choice, ticket, selected.as_ref())
+            .await?;
         (connection, info, Some(Arc::new(attachment)), focus)
     } else {
         let current = previous.as_ref().map(|b| &b.place).filter(|r| !r.single);
@@ -497,7 +538,12 @@ async fn open_workspace(
         desktop.activate(next, &history);
         return Ok(info);
     }
-    let opening = Opening { next, info, focus };
+    let opening = Opening {
+        next,
+        info,
+        focus,
+        joining,
+    };
     if previous.is_some() {
         if let Some(root) = opening.folder() {
             let result =
@@ -559,10 +605,7 @@ async fn request(
     let active = desktop.active(session)?;
     let backend = active.connection;
     match op.as_str() {
-        "list" | "release" | "watch" | "clearSearchCache" | "search" | "cancelSearch" | "open"
-        | "read" | "stat" | "create" | "mkdir" | "inspectEntry" | "save" | "findInFile" | "git"
-        | "gitHistory" | "gitCommitFiles" | "gitDiff" | "previewImage" | "termStart"
-        | "termResume" | "termInput" | "termResize" | "termAck" | "termClose" | "ports" => {
+        name if protocol::workspace_request(name) => {
             let record = (op == "open")
                 .then(|| args["path"].as_str().map(|s| active.place.with_file(s)))
                 .flatten();
@@ -593,27 +636,10 @@ async fn request(
             history.changed(&active.place, path, dest);
             Ok(reply)
         }
-        "updateRemoteService" if !backend.closed() => {
-            let remote = desktop.remote.as_ref().ok_or("No SSH host.")?;
-            remote.update_service().await.map(Value::Bool)
-        }
-        "setRetention" if desktop.remote.is_some() => {
-            let seconds = &args["retention"];
-            if !seconds.as_u64().is_some_and(protocol::valid_retention) {
-                return Err("Unsupported session retention.".into());
-            }
-            let result = backend.call(&op, json!({"retention": seconds})).await?;
-            if &result != seconds {
-                return Err("The server did not confirm the selected duration.".into());
-            }
-            Ok(result)
-        }
-        "endSession" | "detach" if desktop.remote.is_some() => {
-            let reply = backend.call(&op, json!({})).await;
-            backend.stop();
-            reply
-        }
-        _ => Err("Unavailable workspace operation.".into()),
+        _ => match &desktop.remote {
+            Some(remote) => remote.control(&backend, &op, &args).await,
+            None => Err("Unavailable workspace operation.".into()),
+        },
     }
 }
 
@@ -819,6 +845,7 @@ fn main() {
             open_workspace,
             finish_workspace,
             remote_picker,
+            ssh_sessions,
             connect_host,
             settings::settings,
             transfer::transfer,

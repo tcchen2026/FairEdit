@@ -20,9 +20,7 @@ import (
 
 const protocolVersion = 1
 
-// Earlier clients refuse a new session with any other duration. A client that
-// prefers a different one asks for it when it attaches.
-const retention = 30 * time.Minute
+const retention = 8 * time.Hour
 
 func remoteCommand(args []string) (bool, error) {
 	switch {
@@ -42,7 +40,22 @@ func sessionPath(id string) (string, error) {
 		return "", errors.New("invalid session ID")
 	}
 	// The public socket name and the private resume ticket are independent.
-	return fmt.Sprintf("/tmp/fairedit-%d-%s/attach", os.Geteuid(), id), nil
+	return filepath.Join(sessionDirectory(), id), nil
+}
+
+func sessionDirectory() string {
+	return fmt.Sprintf("/tmp/fairedit-sessions-%d", os.Geteuid())
+}
+
+func checkSessionDirectory(path string) error {
+	st, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() || st.Mode().Perm() != 0700 || int(st.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+		return errors.New("Invalid FairEdit session directory.")
+	}
+	return nil
 }
 
 func trustedPeer(conn *net.UnixConn) bool {
@@ -66,21 +79,16 @@ func startDaemon() (string, error) {
 	id := hex.EncodeToString(random[:])
 	path, _ := sessionPath(id)
 	dir := filepath.Dir(path)
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
-	started := false
-	defer func() {
-		if !started {
-			os.Remove(path)
-			os.Remove(dir)
-		}
-	}()
+	if err := checkSessionDirectory(dir); err != nil {
+		return "", err
+	}
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		return "", err
 	}
-	listener.SetUnlinkOnClose(false)
 	defer listener.Close()
 	fd, err := listener.File()
 	if err != nil {
@@ -105,7 +113,7 @@ func startDaemon() (string, error) {
 	if err = child.Start(); err != nil {
 		return "", err
 	}
-	started = true
+	listener.SetUnlinkOnClose(false)
 	_ = child.Process.Release()
 	return path, nil
 }
@@ -136,8 +144,7 @@ func bridge(in io.Reader, out io.Writer) error {
 			return fail("Invalid session ID.")
 		}
 	}
-	st, err := os.Lstat(filepath.Dir(path))
-	if err != nil || !st.IsDir() || st.Mode().Perm() != 0700 || int(st.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+	if checkSessionDirectory(filepath.Dir(path)) != nil {
 		return fail("Remote session unavailable or expired.")
 	}
 	conn, err := net.DialTimeout("unix", path, 4*time.Second)
@@ -175,7 +182,6 @@ func daemon(id string) error {
 	if !ok || listener.Addr().String() != path {
 		return errors.New("unexpected session socket")
 	}
-	defer os.Remove(filepath.Dir(path))
 	defer os.Remove(path)
 	return runSession(listener, id, retention)
 }
@@ -197,11 +203,62 @@ func remotePath(value string) (string, error) {
 	return filepath.Join(home, strings.TrimPrefix(value, "~/")), nil
 }
 
-// One process owns a pinned directory and the PTYs of a single workspace.
-// Failed resume attempts never reset the monotonic lease.
+type handshake struct {
+	conn *net.UnixConn
+	req  request
+}
+
+// Accept the short control handshake independently of the long-lived client.
+// A sleeping client must not block the next device or a status request.
+func acceptSessions(listener *net.UnixListener, stop <-chan struct{}, incoming chan<- handshake) {
+	defer close(incoming)
+	for {
+		conn, err := listener.AcceptUnix()
+		if err != nil {
+			return
+		}
+		conn.SetDeadline(time.Now().Add(4 * time.Second))
+		var q request
+		if !trustedPeer(conn) || readFrameLimit(conn, &q, 16<<10) != nil || q.Args.Protocol != protocolVersion {
+			conn.Close()
+			continue
+		}
+		select {
+		case incoming <- handshake{conn, q}:
+		case <-stop:
+			conn.Close()
+			return
+		}
+	}
+}
+
+// Only this loop changes the controller, lease and ticket. A status check
+// or an unsuccessful attachment cannot reset the monotonic deadline.
 func runSession(listener *net.UnixListener, id string, lease time.Duration) error {
-	var owner *workspace
+	stop := make(chan struct{})
+	requests := make(chan handshake)
+	go acceptSessions(listener, stop, requests)
+	defer close(stop)
+	defer listener.Close()
+	dir := filepath.Dir(listener.Addr().String())
+	var owner, active *workspace
+	var client *net.UnixConn
+	var finished chan bool
+	var account bool
+	expiry := time.Now().Add(15 * time.Second)
+	finish := func() {
+		lease = active.lease
+		expiry = time.Now().Add(lease)
+		client.Close()
+		active.detach()
+		active, client, finished = nil, nil, nil
+	}
 	defer func() {
+		if active != nil {
+			client.Close()
+			<-finished
+			finish()
+		}
 		if owner != nil {
 			owner.saves.Lock()
 			owner.close()
@@ -209,33 +266,42 @@ func runSession(listener *net.UnixListener, id string, lease time.Duration) erro
 		}
 	}()
 	ticket := rand.Text() + rand.Text()
-	expiry := time.Now().Add(15 * time.Second)
-	generation := 0
+	var generation uint64
 	for {
-		if !time.Now().Before(expiry) {
+		var timeout <-chan time.Time
+		if active == nil {
+			timeout = time.After(time.Until(expiry))
+		}
+		var h handshake
+		select {
+		case <-timeout:
 			return nil
-		}
-		if err := listener.SetDeadline(expiry); err != nil {
-			return err
-		}
-		conn, err := listener.AcceptUnix()
-		if err != nil {
-			if errors.Is(err, os.ErrDeadlineExceeded) {
+		case end := <-finished:
+			finish()
+			if end {
 				return nil
 			}
-			return err
-		}
-		if !trustedPeer(conn) {
-			conn.Close()
 			continue
+		case next, ok := <-requests:
+			if !ok {
+				return nil
+			}
+			h = next
 		}
-		deadline := time.Now().Add(5 * time.Second)
-		if expiry.Before(deadline) {
-			deadline = expiry
+		conn, q := h.conn, h.req
+		if active == nil && !time.Now().Before(expiry) {
+			conn.Close()
+			return nil
 		}
-		conn.SetDeadline(deadline)
-		var q request
-		if readFrameLimit(conn, &q, 16<<10) != nil || q.Op != "attach" || q.Args.Protocol != protocolVersion || !time.Now().Before(expiry) {
+		if q.Op == "status" {
+			var info sessionSummary
+			if account && owner != nil {
+				info = sessionSummary{ID: id, Root: owner.base, Only: owner.only, Generation: generation, Terminals: len(owner.terms.views())}
+				if active == nil {
+					info.Remaining = max(1, int((time.Until(expiry)+time.Second-1)/time.Second))
+				}
+			}
+			_ = writeFrame(conn, info)
 			conn.Close()
 			continue
 		}
@@ -243,6 +309,11 @@ func runSession(listener *net.UnixListener, id string, lease time.Duration) erro
 			_ = writeFrame(conn, M{"id": q.ID, "error": reason})
 			conn.Close()
 		}
+		if q.Op != "attach" {
+			fail("Invalid session request.")
+			continue
+		}
+		moving := q.Args.Kind == "switch"
 		if owner == nil {
 			if q.Args.SessionID != "" || q.Args.Ticket != "" {
 				fail("Remote session unavailable.")
@@ -271,11 +342,26 @@ func runSession(listener *net.UnixListener, id string, lease time.Duration) erro
 				fail("The selected path changed type. Select it again.")
 				return nil
 			}
-			if validRetention(q.Args.Retention) {
+			if q.Args.Retention != 0 {
+				if !validRetention(q.Args.Retention) {
+					fail("Unsupported session retention.")
+					return nil
+				}
 				lease = time.Duration(q.Args.Retention) * time.Second
 			}
-		} else if q.Args.SessionID != id || subtle.ConstantTimeCompare([]byte(q.Args.Ticket), []byte(ticket)) != 1 {
+			account = q.Args.Account
+		} else if q.Args.SessionID != id {
 			fail("Remote session unavailable or expired.")
+			continue
+		} else if moving {
+			// An explicit switch belongs to the authenticated Linux account.
+			// The ticket authorizes automatic recovery only for its controller.
+			if !account || q.Args.Ticket != "" || (q.Args.Generation != 0 && q.Args.Generation != generation) {
+				fail("Session changed. Refresh Active Sessions and try again.")
+				continue
+			}
+		} else if subtle.ConstantTimeCompare([]byte(q.Args.Ticket), []byte(ticket)) != 1 {
+			fail("Session moved to another device.")
 			continue
 		}
 		root, e := owner.root.OpenRoot(".")
@@ -283,14 +369,39 @@ func runSession(listener *net.UnixListener, id string, lease time.Duration) erro
 			fail("Cannot reopen the remote workspace.")
 			return e
 		}
+		if active != nil {
+			if moving {
+				active.moved.Store(true)
+				client.SetWriteDeadline(time.Now().Add(300 * time.Millisecond))
+				client.CloseRead()
+			}
+			select {
+			case end := <-finished:
+				finish()
+				if end {
+					root.Close()
+					fail("Remote session unavailable or expired.")
+					return nil
+				}
+			case <-time.After(time.Second):
+				root.Close()
+				fail("Session is busy. Try again shortly.")
+				continue
+			}
+		}
+		if moving {
+			ticket = rand.Text() + rand.Text()
+		}
 		w := newWorkspace(root, owner.base, owner.only)
 		w.remote = true
+		w.sessionList = func() (M, error) { return listSessions(dir) }
 		w.lease = lease
 		w.terms = owner.terms
 		w.saves = owner.saves
 		generation++
 		info := M{"protocol": protocolVersion, "serverVersion": buildVersion, "root": owner.base, "name": filepath.Base(owner.base), "only": owner.only,
-			"sessionID": id, "ticket": ticket, "generation": generation, "retention": int(lease / time.Second)}
+			"sessionID": id, "ticket": ticket, "generation": generation, "retention": int(lease / time.Second),
+			"terminals": owner.terms.views()}
 		if writeFrame(conn, M{"id": q.ID, "data": info}) != nil {
 			w.detach()
 			conn.Close()
@@ -300,13 +411,8 @@ func runSession(listener *net.UnixListener, id string, lease time.Duration) erro
 			continue
 		}
 		_ = conn.SetDeadline(time.Time{})
-		end := w.serve(conn, conn, conn)
-		lease = w.lease
-		expiry = time.Now().Add(lease)
-		conn.Close()
-		w.detach()
-		if end {
-			return nil
-		}
+		active, client = w, conn
+		finished = make(chan bool, 1)
+		go func(done chan<- bool) { done <- w.serve(conn, conn, conn) }(finished)
 	}
 }

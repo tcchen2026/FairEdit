@@ -61,6 +61,7 @@ fn permission(kind: PermissionKind) -> PermissionResponse {
 pub enum Notice {
     Close,
     OpenFile { root: String, file: String },
+    SelectSession { session: u64 },
     Ports { ports: serde_json::Value },
 }
 
@@ -248,12 +249,57 @@ pub fn focus_existing(
     Ok(false)
 }
 
+// An explicit selection can refer to a disconnected window on this desktop.
+// Return to that window so the user's drafts and local views stay together.
+pub fn focus_session(app: &AppHandle, host: &str, id: &str) -> Result<bool, String> {
+    let windows = app.state::<Windows>();
+    let target = windows
+        .live
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|(label, entry)| {
+            if entry.desktop.host() != Some(host) {
+                return None;
+            }
+            let backend = entry.desktop.backend.lock().unwrap();
+            let active = backend.as_ref()?;
+            let attachment = active.attachment.as_ref()?;
+            (attachment.id == id).then(|| {
+                let owner = Owner {
+                    label: label.clone(),
+                    root: active.place.root.clone(),
+                };
+                (owner, entry.desktop.clone(), active.connection.generation)
+            })
+        });
+    let Some((owner, desktop, session)) = target else {
+        return Ok(false);
+    };
+    focus(app, owner, None)?;
+    if let Some(channel) = desktop.notices.lock().unwrap().clone() {
+        channel
+            .send(Notice::SelectSession { session })
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
 pub fn claim(
     window: &WebviewWindow,
     folder: Option<&str>,
     file: Option<&str>,
+    joining: bool,
 ) -> Result<bool, String> {
-    let other = window.state::<Windows>().claim(window.label(), folder)?;
+    let registry = window.state::<Windows>();
+    if joining {
+        // Distinct sessions created on separate devices can share a folder.
+        let mut live = registry.live.lock().unwrap();
+        let entry = live.get_mut(window.label()).ok_or("Window closed.")?;
+        entry.folder = folder.map(str::to_owned);
+        return Ok(true);
+    }
+    let other = registry.claim(window.label(), folder)?;
     if let Some(target) = other {
         focus(window.app_handle(), target, file)?;
         return Ok(false);
@@ -309,7 +355,11 @@ pub fn open(app: &AppHandle, desktop: Desktop) -> Result<(), String> {
     // Most launches use an already canonical path. Avoid building a WebView
     // (or probing SSH) even when the user is at the window limit.
     if let Some(remote) = &desktop.remote {
-        if remote.expected_file != Some(true)
+        if let Some(s) = &remote.selected {
+            if focus_session(app, &remote.target.host, &s.id)? {
+                return Ok(());
+            }
+        } else if remote.expected_file != Some(true)
             && focus_existing(
                 app,
                 desktop.host(),
@@ -371,9 +421,34 @@ pub fn on_event(window: &tauri::Window, event: &WindowEvent) {
     }
 }
 
+// A second SSH window inherits only the native endpoint. It starts on the
+// host page, with no path, installer permission, terminal or attachment.
+fn new_desktop(caller: &Desktop, ssh: bool) -> Result<Desktop, String> {
+    if ssh {
+        let host = caller.host().ok_or("No SSH host.")?;
+        Desktop::ssh(host.into(), String::new(), false, None, None)
+    } else {
+        Ok(Desktop::default())
+    }
+}
+
 #[tauri::command]
-pub async fn new_window(window: WebviewWindow) -> Result<(), String> {
-    open(window.app_handle(), Desktop::default())
+pub async fn new_window(
+    window: WebviewWindow,
+    desktop: Caller,
+    ssh: Option<bool>,
+    selection: Option<u64>,
+) -> Result<(), String> {
+    let mut next = new_desktop(&desktop, ssh.unwrap_or(false))?;
+    if let Some(key) = selection {
+        let remote = desktop.remote.as_ref().ok_or("No SSH host.")?;
+        let selected = remote.choice(key)?;
+        let dest = next.remote.as_mut().ok_or("No SSH destination.")?;
+        dest.target.path = selected.path();
+        dest.expected_file = Some(!selected.only.is_empty());
+        dest.selected = Some(selected);
+    }
+    open(window.app_handle(), next)
 }
 
 #[tauri::command]
@@ -422,6 +497,31 @@ pub async fn window_action(
 mod tests {
     use super::*;
     use crate::{Remote, Target};
+
+    #[test]
+    fn another_ssh_window_inherits_only_its_callers_host() {
+        let original = Desktop::ssh(
+            "host".into(),
+            "/src".into(),
+            true,
+            None,
+            Some("main.rs".into()),
+        )
+        .unwrap();
+        let next = new_desktop(&original, true).unwrap();
+        assert_eq!(next.host(), original.host());
+        assert!(next.focus.is_none());
+        assert!(next.backend.lock().unwrap().is_none());
+        let remote = next.remote.unwrap();
+        assert!(
+            remote.target.path.is_empty()
+                && remote.expected_file.is_none()
+                && !remote.target.install
+        );
+        let local = new_desktop(&original, false).unwrap();
+        assert!(local.host().is_none());
+        assert!(new_desktop(&local, true).is_err());
+    }
 
     #[test]
     fn script_responses_restrict_workers_and_preserve_the_page_policy() {

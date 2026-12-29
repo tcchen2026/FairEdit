@@ -1,0 +1,252 @@
+/* The native view owns safe areas and the docked keyboard. The workbench
+   fills its bounds, including while Stage Manager changes the window size. */
+html[data-ipad] {
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+[data-ipad] .app {
+  font-size: 14px;
+  -webkit-tap-highlight-color: transparent;
+}
+[data-ipad] :is(button, .tab, .pick-row, .rail, .tree) {
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+[data-ipad] .windowButtons,
+[data-ipad] #ssh-panel .rootRow:has(#port-add),
+[data-ipad] #port-list,
+[data-ipad] #port-form {
+  display: none;
+}
+[data-ipad] header,
+[data-ipad] .tabs,
+[data-ipad] .section-title {
+  height: 44px;
+}
+[data-ipad] nav {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+[data-ipad] nav button {
+  height: 42px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+[data-ipad] .centerbar {
+  position: static;
+  transform: none;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
+}
+[data-ipad] header .layout {
+  margin-right: 5px;
+}
+[data-ipad] .tools button,
+[data-ipad] .panel-head button,
+[data-ipad] .picker-bar button,
+[data-ipad] .pick-row button,
+[data-ipad] #sessions-refresh,
+[data-ipad] #ssh-panel #ports-refresh,
+[data-ipad] .dialog-heading button[data-icon] {
+  width: 38px;
+  height: 38px;
+}
+[data-ipad] .section-title {
+  padding-inline: 12px 5px;
+}
+[data-ipad] .section-title .tools button {
+  width: 34px;
+}
+[data-ipad] .popup {
+  max-height: calc(100vh - 12px);
+  padding: 6px;
+}
+[data-ipad] .popup button,
+[data-ipad] .quick button {
+  height: auto;
+  min-height: 42px;
+}
+[data-ipad] .rail {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+[data-ipad] .rail button {
+  flex: none;
+}
+[data-ipad] .rootRow,
+[data-ipad] .panel-head {
+  min-height: 40px;
+}
+[data-ipad] .side {
+  width: 282px;
+}
+[data-ipad] .splitter,
+[data-ipad] .horizontal {
+  touch-action: none;
+}
+[data-ipad] .splitter::after,
+[data-ipad] .horizontal::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+[data-ipad] .file-tab {
+  flex-basis: 170px;
+}
+[data-ipad] .tab > button {
+  visibility: visible;
+  width: 34px;
+  height: 38px;
+}
+[data-ipad] .tab:not(.active) > button {
+  color: var(--muted);
+}
+[data-ipad] footer {
+  height: 33px;
+  overflow: hidden;
+}
+[data-ipad] #ssh-panel,
+[data-ipad] .modal:not(.remote-picker) {
+  overflow-y: auto;
+}
+[data-ipad] #ports-found {
+  flex: 1 0 72px;
+}
+[data-ipad] .ssh-session button,
+[data-ipad] .ssh-session select,
+[data-ipad] .picker-actions button,
+[data-ipad] #picker-places button,
+[data-ipad] .connection button {
+  min-height: 38px;
+}
+[data-ipad] .connection {
+  height: auto;
+  min-height: 42px;
+}
+[data-ipad] .app input:not([type='checkbox']),
+[data-ipad] #picker-path,
+[data-ipad] .app .xterm-helper-textarea {
+  font-size: 16px;
+}
+[data-ipad] .terminal-host {
+  margin-inline: 10px 6px;
+}
+[data-ipad] .welcome {
+  place-items: safe center;
+}
+[data-ipad] #sessions-home #sessions-list {
+  max-height: min(38vh, 344px);
+}
+[data-ipad] .recent-open {
+  min-height: 50px;
+}
+[data-ipad] #pad-keys {
+  display: none;
+}
+[data-ipad][data-keyboard] #pad-keys {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding: 4px 6px;
+  background: var(--bar);
+  border-top: 1px solid var(--border);
+  scrollbar-width: none;
+}
+#pad-keys button {
+  height: 38px;
+  flex: 1 0 44px;
+  max-width: 86px;
+  font:
+    14px 'JetBrains Mono',
+    monospace;
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+#pad-keys button[aria-label='Hide keyboard'] {
+  margin-left: auto;
+  color: var(--accent);
+}
+#pad-keys button:active,
+#pad-keys button[aria-pressed='true'] {
+  background: var(--active);
+  border-color: var(--accent);
+  color: var(--em);
+}
+/* Leave space for the caret when the keyboard consumes most of the height. */
+[data-ipad][data-keyboard] .dock {
+  max-height: 54%;
+}
+[data-ipad][data-keyboard] main:has(#pty :focus) .dock {
+  max-height: calc(100% - 48px);
+}
+[data-ipad][data-keyboard] :is(#crumbs, #spaces, #ending) {
+  display: none;
+}
+@media (max-width: 915px) {
+  [data-ipad] .centerbar {
+    display: none;
+  }
+}
+@media (max-width: 719px) {
+  [data-ipad] .workbench {
+    position: relative;
+  }
+  [data-ipad] .side {
+    position: absolute;
+    inset: 0 auto 0 48px;
+    z-index: 40;
+    box-shadow: 8px 0 18px var(--shadow);
+    max-width: calc(100vw - 52px);
+  }
+  [data-ipad] :is(.brand, .splitter, #picker-places, #preview-action, #spaces, #ending, #syntax, #size) {
+    display: none;
+  }
+  [data-ipad] .picker-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-ipad] .picker-actions {
+    padding: 7px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  [data-ipad] .tabs .tools {
+    padding-inline: 2px;
+  }
+  [data-ipad] .tabs .tools button {
+    width: 34px;
+  }
+  [data-ipad] .welcome {
+    padding: 12px;
+  }
+  [data-ipad] .session-row {
+    gap: 5px;
+  }
+  [data-ipad] .connection {
+    flex-wrap: wrap;
+  }
+}
+@media (max-height: 500px) {
+  [data-ipad] .remote-picker .dialog-heading {
+    padding-top: 6px;
+    margin-bottom: 3px;
+  }
+  [data-ipad] .picker-bar {
+    margin-bottom: 4px;
+  }
+  [data-ipad] .picker-actions {
+    padding-block: 6px;
+  }
+  [data-ipad] .remote-picker {
+    height: calc(100vh - 8px);
+  }
+  [data-ipad][data-keyboard] footer {
+    height: 27px;
+  }
+  [data-ipad][data-keyboard] .panel-head {
+    min-height: 35px;
+  }
+}

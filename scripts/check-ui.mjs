@@ -13,14 +13,18 @@ for (const key of ['script-src', 'worker-src']) assert.equal(csp[key], "'self'",
 assert.equal(csp['script-src-elem'], undefined)
 assert.equal(csp['connect-src'], 'ipc: https://ipc.localhost')
 
-const html = read('dist/index.html')
+const ipad = process.argv.includes('--ipad')
+const output = ipad ? 'ipad/generated/Web' : 'dist'
+const html = read(output + '/index.html')
 const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
 assert.equal(scripts.length, 1, 'Expected a single packaged module entry')
 assert.match(scripts[0][1], /\ssrc="\/assets\/[\w.-]+\.js"/)
 assert.equal(scripts[0][2].trim(), '', 'Inline script in the packaged document')
 assert.doesNotMatch(html, /\son[a-z]+\s*=|\b(?:src|href|action)\s*=\s*["']?\s*javascript:/i)
 
-const files = readdirSync(new URL('../dist/assets/', import.meta.url)).filter((file) => file.endsWith('.js'))
+const files = readdirSync(new URL('../' + output + '/assets/', import.meta.url)).filter((file) =>
+  file.endsWith('.js'),
+)
 const workers = new Set()
 function checkScript(file, source) {
   const script = ts.createSourceFile(file, source, ts.ScriptTarget.Latest)
@@ -44,7 +48,11 @@ function checkScript(file, source) {
   }
   check(script)
 }
-for (const file of files) checkScript(file, read('dist/assets/' + file))
+for (const file of files) {
+  const source = read(output + '/assets/' + file)
+  if (ipad) assert.ok(!source.includes('__TAURI_INTERNALS__'), 'Desktop IPC bundled into iPad')
+  checkScript(file, source)
+}
 checkScript('browser.js', read('src-tauri/src/browser.js'))
 for (const name of ['editor', 'markdown']) {
   const file = files.find((f) => f.startsWith(name + '.worker-'))

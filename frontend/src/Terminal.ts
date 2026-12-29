@@ -1,8 +1,10 @@
+import { ipad, terminalKey, type PadKey } from './ipad'
 import type { Terminal } from '@xterm/xterm'
 import type { FitAddon } from '@xterm/addon-fit'
-import { disconnected, rpc, listen } from './client'
+import { disconnected, rpc, listen, type TerminalView } from './client'
 import { action, byId, element, label, report } from './dom'
 import { TerminalInput } from './terminalInput'
+import { TerminalPaths, type PathNavigation } from './terminalPaths'
 import { contextMenu, type Item } from './Menu'
 import { copyText, pasteText } from './clipboard'
 import { offeredText } from './terminalClipboard'
@@ -18,7 +20,7 @@ function colors(theme: Theme) {
 }
 type Shell = { id: number; shell: string; sequence: number }
 
-const mac = navigator.platform.startsWith('Mac')
+const mac = ipad || navigator.platform.startsWith('Mac')
 const windows = navigator.platform.startsWith('Win')
 const [copyKey, pasteKey] = mac
   ? ['Cmd+C', 'Cmd+V']
@@ -30,6 +32,7 @@ const [copyKey, pasteKey] = mac
 // never close the shell, resize it to zero or redirect output to another tab.
 export class TerminalSession {
   private term?: Terminal
+  private paths?: TerminalPaths
   private fit?: FitAddon
   private observer: ResizeObserver
   private id = 0
@@ -51,10 +54,12 @@ export class TerminalSession {
     private theme: Theme,
     private font: number,
     private streams: TerminalStreams,
+    private navigation: PathNavigation,
     private changed: () => void,
     private ended: () => void,
   ) {
     node.tabIndex = -1
+    if (ipad) node.addEventListener('click', this.tap)
     node.addEventListener('mousedown', this.press, true)
     node.addEventListener('mousemove', this.hover, true)
     node.addEventListener('contextmenu', this.menu, true)
@@ -65,8 +70,65 @@ export class TerminalSession {
     this.observer.observe(node)
   }
 
+  private tap = (event: MouseEvent) => {
+    if (
+      !event.defaultPrevented &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      this.online &&
+      !this.term?.hasSelection()
+    )
+      this.term?.focus()
+  }
+
+  sendKey(key: PadKey, control = '') {
+    const term = this.term
+    if (!term || document.activeElement !== term.textarea) return false
+    if (this.online && !disconnected() && this.node.clientHeight) {
+      const text = control || terminalKey(key, term.modes.applicationCursorKeysMode)
+      if (text) term.input(text, true)
+    }
+    return true
+  }
+
+  // A software keyboard can emit beforeinput without the corresponding
+  // hardware Enter/Backspace. xterm cancels keys it already handled.
+  private softwareInput(term: Terminal) {
+    const input = term.textarea
+    if (!input) return
+    let composing = false
+    input.addEventListener('compositionstart', () => (composing = true))
+    input.addEventListener('compositionend', () => (composing = false))
+    input.addEventListener('beforeinput', (event) => {
+      if (
+        !event.cancelable ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        composing ||
+        !this.online ||
+        this.term !== term ||
+        input !== document.activeElement
+      )
+        return
+      const text =
+        event.inputType === 'deleteContentBackward'
+          ? '\x7f'
+          : event.inputType === 'insertLineBreak' || event.inputType === 'insertParagraph'
+            ? '\r'
+            : event.inputType === 'insertText'
+              ? event.data
+              : ''
+      if (!text) return
+      event.preventDefault()
+      term.input(text, true)
+    })
+  }
+
   private layout() {
     if (this.node.clientWidth && this.node.clientHeight) this.fit?.fit()
+  }
+  get terminalId() {
+    return this.id
   }
 
   focus() {
@@ -84,7 +146,7 @@ export class TerminalSession {
     this.term.options.altClickMovesCursor = this.term.modes.mouseTrackingMode === 'none'
     if (e.button !== 2 && !(mac && e.button === 0 && e.ctrlKey)) {
       this.offered = ''
-      return
+      if (!this.online || !this.paths?.press(e)) return
     }
     e.preventDefault()
     e.stopPropagation()
@@ -93,6 +155,7 @@ export class TerminalSession {
   // xterm counts a motion report as input and clears the selection. Hold the
   // reports back while the user has something to copy.
   private hover = (e: MouseEvent) => {
+    if (this.online) this.paths?.move(e)
     if (!e.buttons && this.term?.hasSelection()) e.stopPropagation()
   }
 
@@ -170,6 +233,7 @@ export class TerminalSession {
     this.node.removeEventListener('mousedown', this.press, true)
     this.node.removeEventListener('mousemove', this.hover, true)
     this.node.removeEventListener('contextmenu', this.menu, true)
+    if (ipad) this.node.removeEventListener('click', this.tap)
     this.node.removeEventListener('copy', this.copy)
     this.generation++
     this.streams.release(this.id, this.receive, send)
@@ -178,6 +242,7 @@ export class TerminalSession {
     this.input.reset()
     this.online = false
     this.observer.disconnect()
+    this.paths?.dispose()
     this.term?.dispose()
     this.term = undefined
     this.node.replaceChildren()
@@ -200,6 +265,7 @@ export class TerminalSession {
 
   suspend() {
     if (!this.id || !this.term) return this.close(false)
+    this.paths?.clear()
     this.generation++
     this.streams.release(this.id, this.receive)
     this.input.reset()
@@ -228,7 +294,7 @@ export class TerminalSession {
     }
   }
 
-  async start() {
+  async start(existing?: number) {
     const gen = ++this.generation
     try {
       const { Terminal, FitAddon } = await import('./xterm')
@@ -260,6 +326,8 @@ export class TerminalSession {
       // has focused should take keyboard input when the module finishes.
       const focused = document.activeElement === this.node
       xterm.open(this.node)
+      if (ipad) this.softwareInput(xterm)
+      this.paths = new TerminalPaths(xterm, this.navigation, mac)
       this.layout()
       if (focused && this.node.clientHeight) xterm.focus()
       xterm.onData((text) => {
@@ -269,11 +337,18 @@ export class TerminalSession {
         if (this.online) void rpc('termResize', { cols, rows, terminal: this.id }).catch(() => {})
       })
       this.streams.begin(this.receive)
-      const result = await rpc<Shell>('termStart', { cols: xterm.cols, rows: xterm.rows })
+      const result = existing
+        ? await rpc<Shell>('termResume', { terminal: existing, sequence: 0 })
+        : await rpc<Shell>('termStart', {
+            cols: xterm.cols,
+            rows: xterm.rows,
+            kind: this.node.id === 'pty' ? 'panel' : 'tab',
+          })
       if (this.generation !== gen) {
-        void rpc('termClose', { terminal: result.id }).catch(() => {})
+        if (!existing) void rpc('termClose', { terminal: result.id }).catch(() => {})
         return
       }
+      if (existing && result.id !== existing) throw new Error('Unexpected terminal ID.')
       this.attach(result)
     } catch (e) {
       if (this.generation === gen) {
@@ -337,6 +412,7 @@ export class Terminals {
     private theme: Theme,
     private changed: () => void,
     private removeTab: (tab: TerminalSession) => void,
+    private navigation: PathNavigation,
   ) {
     action('hide-term', () => this.hide())
     action('end-term', () => this.bottom?.close(true))
@@ -347,6 +423,11 @@ export class Terminals {
   get visible() {
     return !this.panel.hidden
   }
+  sendKey(key: PadKey, control = '') {
+    for (const session of this.sessions) if (session.sendKey(key, control)) return true
+    return false
+  }
+
   focusedEdits() {
     if (this.visible && this.bottom?.node.contains(document.activeElement)) return this.bottom.editItems()
   }
@@ -357,7 +438,7 @@ export class Terminals {
     return this.count - Number(!!this.bottom)
   }
 
-  private create(tab: boolean) {
+  private create(tab: boolean, existing?: number) {
     const node = tab ? element('div', 'terminal-host terminal-page') : byId('pty')
     const title = tab ? 'Terminal ' + ++this.serial : 'Terminal'
     const session = new TerminalSession(
@@ -366,6 +447,7 @@ export class Terminals {
       this.theme,
       this.font,
       this.streams,
+      this.navigation,
       () => {
         if (tab) this.changed()
         else {
@@ -390,7 +472,7 @@ export class Terminals {
       byId('shell').textContent = session.status
       byId<HTMLButtonElement>('end-term').disabled = false
     }
-    void session.start()
+    void session.start(existing)
     return session
   }
 
@@ -425,8 +507,23 @@ export class Terminals {
   suspend() {
     for (const session of this.sessions) session.suspend()
   }
-  resume() {
-    for (const session of this.sessions) void session.resume()
+  resume(views?: TerminalView[]) {
+    // Another device can have opened or closed terminals since our last
+    // attachment. Reuse local renderers and replay only missing streams.
+    const missing = new Map(views?.map((view) => [view.id, view]))
+    for (const session of this.sessions) {
+      if (!views || missing.delete(session.terminalId)) void session.resume()
+      else session.close(false)
+    }
+    const tabs: TerminalSession[] = []
+    for (const { id, panel } of missing.values()) {
+      if (panel) {
+        this.panel.hidden = false
+        byId('toggle-panel').setAttribute('aria-pressed', 'true')
+        this.bottom = this.create(false, id)
+      } else tabs.push(this.create(true, id))
+    }
+    return tabs
   }
   reset() {
     for (const session of this.sessions) session.close(false)

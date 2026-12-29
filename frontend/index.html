@@ -248,7 +248,23 @@
                     </button>
                   </div>
                 </div>
-                <section id="recent-start" aria-label="Recent workspaces" hidden></section>
+                <div class="start-lists">
+                  <div id="sessions-home">
+                    <section id="active-sessions" aria-labelledby="sessions-title" hidden>
+                      <div class="recent-heading">
+                        <span id="sessions-title">Active Sessions</span>
+                        <button
+                          id="sessions-refresh"
+                          data-icon="refresh"
+                          title="Refresh Active Sessions"
+                        ></button>
+                      </div>
+                      <div id="sessions-list"></div>
+                      <div id="sessions-status" role="status"></div>
+                    </section>
+                  </div>
+                  <section id="recent-start" aria-label="Recent workspaces" hidden></section>
+                </div>
               </div>
             </div>
           </div>
@@ -347,6 +363,13 @@
           <div class="grow"></div>
           <button id="settings-cancel">Cancel</button>
           <button id="settings-save" class="primary">Save</button>
+        </div>
+      </dialog>
+      <dialog class="modal history-dialog" id="sessions-dialog" aria-labelledby="sessions-title">
+        <div class="dialog-heading">
+          <span class="host-badge"><span data-icon="remote"></span><span id="sessions-host"></span></span>
+          <div class="grow"></div>
+          <button id="sessions-close" data-icon="x" title="Close Active Sessions"></button>
         </div>
       </dialog>
       <dialog class="modal remote-picker" id="remote-picker" aria-labelledby="picker-title">

@@ -3,6 +3,7 @@
   container-type: inline-size;
 }
 .start-actions,
+.start-lists,
 #recent-start,
 .recent-detail,
 .recent-open,
@@ -10,6 +11,68 @@
 .picker-content {
   min-width: 0;
   min-height: 0;
+}
+#sessions-home #active-sessions {
+  margin-bottom: 20px;
+}
+#sessions-list {
+  max-height: min(53vh, 480px);
+  overflow-y: auto;
+}
+#sessions-home #sessions-list {
+  max-height: 202px;
+}
+#sessions-status {
+  font-size: 12px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+#sessions-status:not(:empty) {
+  padding: 6px 8px;
+}
+.session-row {
+  width: 100%;
+  min-height: 55px;
+  padding: 8px;
+  gap: 10px;
+  text-align: left;
+}
+.session-row > svg {
+  color: var(--accent);
+  flex: none;
+}
+.session-row small {
+  color: var(--dim);
+  font-size: 11px;
+  font-weight: 400;
+}
+.session-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--em);
+  font-weight: 500;
+}
+.session-name small {
+  margin-left: 8px;
+}
+.session-state {
+  color: var(--green);
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.session-row[data-state='detached'] {
+  background: color-mix(in srgb, var(--yellow) 6%, transparent);
+  margin-bottom: 3px;
+}
+.session-row[data-state='detached'] .session-state {
+  color: var(--yellow);
+}
+.session-row:not(:disabled):hover {
+  background: var(--hover);
 }
 .welcome-inner.with-recent {
   display: grid;

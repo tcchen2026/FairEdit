@@ -5,9 +5,10 @@ import { FolderPages } from './pages'
 import { VirtualList } from './VirtualList'
 import { byId, element, label, report } from './dom'
 import { entryIcon, icon, markBlockedEntry } from './icons'
+import { ipad } from './ipad'
 
 type Row = { path: string; depth: number; entry?: Entry; message?: string; navigate?: -1 | 0 | 1 }
-const rowHeight = 24
+const rowHeight = ipad ? 42 : 24
 
 export class Explorer {
   private tree = new Map<string, FolderPages>()
@@ -22,6 +23,7 @@ export class Explorer {
   private ws?: Workspace
   private rows: Row[] = []
   private active = ''
+  private revealing?: string
   private git: GitInfo = { available: false }
   private focusRow = -1
   private pending = new Map<string, string | undefined>()
@@ -51,10 +53,12 @@ export class Explorer {
     })
   }
   collapse() {
+    this.revealing = undefined
     for (const p of this.tree.keys()) if (p !== '.') this.prune(p)
     this.rebuild()
   }
   setWorkspace(ws: Workspace) {
+    this.revealing = undefined
     this.ws = ws
     this.expanded = true
     this.active = ''
@@ -83,6 +87,7 @@ export class Explorer {
     this.watch()
   }
   setActive(path: string) {
+    this.revealing = undefined
     this.active = path
     this.focusRow = this.rows.findIndex((r) => r.entry && r.path === path)
     this.list.refresh()
@@ -91,6 +96,45 @@ export class Explorer {
   setGit(info: GitInfo) {
     this.git = info
     this.list.refresh()
+  }
+  known(name: string) {
+    return this.tree.get('.')?.current.entries.some((e) => e.name === name && !e.blocked) ?? false
+  }
+  reveal(path: string) {
+    this.expanded = true
+    this.revealing = path
+    this.rebuild()
+  }
+  // Load just the ancestors needed for the requested folder. Never walk a
+  // paged directory looking for an entry beyond the page on screen.
+  private revealFolder(target: string) {
+    let parent = '.'
+    for (const name of target.split('/')) {
+      const folder = this.tree.get(parent)
+      if (folder?.loading) return
+      const next = join(parent, name)
+      const index = this.rows.findIndex((row) => row.entry?.dir && row.path === next)
+      if (index < 0) {
+        this.revealing = undefined
+        return report(
+          folder?.paged
+            ? 'Folder is outside the current Explorer page.'
+            : 'Refresh Explorer to see this folder.',
+        )
+      }
+      if (next === target) {
+        this.revealing = undefined
+        this.focusRow = index
+        this.list.refresh()
+        this.list.reveal(index)
+        this.view.focus({ preventScroll: true })
+      }
+      if (!this.tree.has(next)) {
+        if (this.tree.size >= 64) this.revealing = undefined
+        return this.load(next)
+      }
+      parent = next
+    }
   }
   refresh() {
     if (!this.ws || this.ws.only) return
@@ -232,8 +276,10 @@ export class Explorer {
     } else if (this.active) this.focusRow = this.rows.findIndex((r) => r.entry && r.path === this.active)
     this.list.set(this.rows)
     this.watch()
+    if (this.revealing) this.revealFolder(this.revealing)
   }
   private activate(i: number, keep = false) {
+    this.revealing = undefined
     const row = this.rows[i]
     if (!row) return
     const { entry, path, navigate } = row

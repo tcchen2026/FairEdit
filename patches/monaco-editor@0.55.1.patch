@@ -1,0 +1,13 @@
+diff --git a/esm/vs/editor/browser/controller/editContext/textArea/textAreaEditContextState.js b/esm/vs/editor/browser/controller/editContext/textArea/textAreaEditContextState.js
+--- a/esm/vs/editor/browser/controller/editContext/textArea/textAreaEditContextState.js
++++ b/esm/vs/editor/browser/controller/editContext/textArea/textAreaEditContextState.js
+@@ -154,5 +154,8 @@
+     }
+     static fromScreenReaderContentState(screenReaderContentState) {
+-        return new TextAreaState(screenReaderContentState.value, screenReaderContentState.selectionStart, screenReaderContentState.selectionEnd, screenReaderContentState.selection, screenReaderContentState.newlineCountBeforeSelection);
++        // The editor keeps the selection direction. A textarea collapses
++        // reversed offsets, so use ordered bounds for the input and its diff.
++        const { value, selectionStart, selectionEnd, selection, newlineCountBeforeSelection } = screenReaderContentState;
++        return new TextAreaState(value, Math.min(selectionStart, selectionEnd), Math.max(selectionStart, selectionEnd), selection, newlineCountBeforeSelection);
+     }
+ }

@@ -143,7 +143,7 @@ export class Recents {
   private renderStart() {
     const view = byId('recent-start')
     view.hidden = !this.scope && this.entries.length === 0
-    view.parentElement?.classList.toggle('with-recent', !view.hidden)
+    view.closest('.welcome-inner')?.classList.toggle('with-recent', !view.hidden)
     this.sections(view, this.entries, 3)
     if (this.scope && !this.entries.length) {
       view.append(

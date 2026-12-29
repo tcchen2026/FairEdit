@@ -1,11 +1,11 @@
-//! Length-prefixed RPC over local pipes or the stdin/stdout of OpenSSH.
+//! Length-prefixed RPC over local pipes or an SSH channel.
 use crate::protocol;
+#[cfg(target_os = "ios")]
+use crate::{ssh::Bridge as Child, Channel};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    path::PathBuf,
-    process::{Child, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc, Arc, Mutex,
@@ -13,7 +13,15 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::ipc::Channel;
+#[cfg(not(target_os = "ios"))]
+use std::{
+    path::PathBuf,
+    process::{Child, Stdio},
+};
+#[cfg(not(target_os = "ios"))]
+use tauri::{async_runtime::spawn, ipc::Channel};
+#[cfg(target_os = "ios")]
+use tokio::spawn;
 use tokio::sync::oneshot;
 
 const FRAME_LIMIT: usize = 16 << 20;
@@ -49,6 +57,7 @@ pub struct Backend {
 }
 
 impl Backend {
+    #[cfg(not(target_os = "ios"))]
     pub fn local(path: PathBuf, events: Channel<Value>) -> Result<Arc<Self>, String> {
         let mut executable = std::env::current_exe().map_err(|e| e.to_string())?;
         executable.set_file_name("faird");
@@ -136,6 +145,10 @@ impl Backend {
                     let Some(name) = packet["event"].as_str() else {
                         break;
                     };
+                    if remote && name == "sessionMoved" && n <= 128 && packet["data"] == true {
+                        reason = "Session moved to another device.";
+                        break;
+                    }
                     if remote && !protocol::event(name, &packet["data"], n) {
                         reason = "Invalid remote workspace event";
                         break;
@@ -214,7 +227,7 @@ impl Backend {
 
     pub fn monitor(self: &Arc<Self>) {
         let weak = Arc::downgrade(self);
-        tauri::async_runtime::spawn(async move {
+        spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_secs(12)).await;
                 let Some(backend) = weak.upgrade() else {

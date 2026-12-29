@@ -1,3 +1,4 @@
+import { ipad } from './ipad'
 import {
   disconnected,
   Entry,
@@ -52,7 +53,7 @@ export class FileActions {
 
   transferItems(parent: string, file?: string): Item[] {
     const ws = this.current()
-    if (!ws?.remote) return []
+    if (ipad || !ws?.remote) return []
     const available = !disconnected() && !this.busy
     const items: Item[] = []
     if (!ws.only) items.push(['Upload File Here…', () => this.transfer('upload', parent), '', available])

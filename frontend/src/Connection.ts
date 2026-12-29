@@ -1,3 +1,4 @@
+import { ipad } from './ipad'
 import { win } from './window'
 import {
   connectionInfo,
@@ -7,19 +8,19 @@ import {
   rpc,
   selectWorkspace,
   Selection,
+  SSHSession,
   switchWindow,
   Workspace,
 } from './client'
 import { action, byId, label, promptUser, report } from './dom'
 import type { Item } from './Menu'
 import { RemotePicker } from './RemotePicker'
-import type { Recents } from './Recent'
+import { Sessions } from './Sessions'
+import { remoteJoin, type Recents } from './Recent'
 
 const durations = new Map([
   [1800, '30 minutes'],
-  [14400, '4 hours'],
   [28800, '8 hours'],
-  [86400, '1 day'],
   [604800, '7 days'],
 ])
 
@@ -34,6 +35,9 @@ export class Connection {
   private attached = false
   private connecting = false
   private manual = false
+  private background = false
+  private resumeHome = false
+  private sessions = new Sessions((session) => this.selectSession(session))
   private closing = false
   private established = false
   private timer = 0
@@ -51,6 +55,12 @@ export class Connection {
     private opened: (ws: Workspace, restoring: boolean) => void,
     private suspend: () => void,
   ) {
+    if (ipad) {
+      for (const id of ['back-local', 'remote-local']) byId(id).lastChild!.textContent = 'Change SSH Host…'
+      window.addEventListener('fair-foreground', (event) =>
+        this.foreground((event as CustomEvent<boolean>).detail),
+      )
+    }
     action('dismiss-version', () => this.dismissNotice())
     action('ssh-cancel', () => this.dialog.close())
     action('retry-ssh', () => this.retryNow())
@@ -109,7 +119,7 @@ export class Connection {
     byId('workspace-name').textContent = 'SSH · ' + endpoint.host
     byId('workspace-path').textContent = label(endpoint.path)
     byId('quick').title = endpoint.host
-    if (endpoint.path) void this.connect()
+    if (endpoint.path) void this.connect('startup')
     else void this.home()
     return true
   }
@@ -134,13 +144,41 @@ export class Connection {
     }
   }
 
+  private foreground(active: boolean) {
+    this.background = !active
+    if (!active) {
+      this.resumeHome = !this.established && !!this.bridge
+      clearTimeout(this.timer)
+      this.timer = 0
+    } else if (this.established && !this.manual && !this.attached && !this.connecting) {
+      // A background resume may only use our existing ticket. Explicit
+      // Reconnect remains the only way to reclaim a session that moved.
+      void this.connect('reconnect')
+    } else if (this.resumeHome && !this.bridge && !this.established) {
+      this.resumeHome = false
+      void this.home()
+    }
+  }
+
   private retryNow() {
     if (!this.established && !this.endpoint?.path) void this.home()
-    else void this.connect()
+    else void this.connect(this.established ? 'reclaim' : 'startup')
+  }
+
+  // The user chose this exact session from another window's session list.
+  selectExisting(session: number) {
+    if (this.current?.session === session && !this.attached) this.retryNow()
+  }
+
+  private selectSession(s: SSHSession) {
+    if (s.current || !this.connected || this.connecting || this.closing) return
+    if (this.established && !ipad) return void win.createSSH(s.key).catch(report)
+    const path = s.only ? remoteJoin(s.root, s.only) : s.root
+    void this.change({ path, file: !!s.only, session: s.key })
   }
 
   private async home() {
-    if (!this.remote || this.connecting || this.closing || this.bridge) return
+    if (!this.remote || this.background || this.connecting || this.closing || this.bridge) return
     this.connecting = true
     const id = this.picker.reserve()
     this.bridge = id
@@ -150,8 +188,10 @@ export class Connection {
       this.bridge = undefined
       this.connecting = false
       this.picker.disconnected(id)
+      this.sessions.hide()
       void this.picker.close(id)
       this.status(reason)
+      if (this.resumeHome && !this.background) this.foreground(true)
     }
     try {
       const path = await connectHost(id, failed)
@@ -159,6 +199,7 @@ export class Connection {
       this.connecting = false
       byId('workspace-path').textContent = label(path)
       this.status()
+      this.sessions.home(id)
     } catch (error) {
       failed(String(error))
     }
@@ -184,7 +225,7 @@ export class Connection {
     let picker = choice.picker
     try {
       if (!this.endpoint || this.connecting || this.closing) return
-      if (this.current) {
+      if (this.current && !choice.session) {
         const { root, only } = this.current
         const prefix = root.replace(/\/$/, '') + '/'
         if (
@@ -203,14 +244,14 @@ export class Connection {
       }
       picker ??= this.bridge
       this.bridge = undefined
-      await this.connect(false, { ...choice, picker })
+      await this.connect('choose', { ...choice, picker })
     } finally {
       if (picker && picker !== this.bridge) void this.picker.close(picker)
     }
   }
 
   private get retention() {
-    return this.current?.retention ?? 14400
+    return this.current?.retention ?? 28800
   }
   private async setRetention(retention: number) {
     const ws = this.current
@@ -264,7 +305,7 @@ export class Connection {
   }
 
   endpointMenu(): Item[] {
-    const items = this.menu(true)
+    const items = this.menu('endpoint')
     if (!this.endpoint && this.recent.machines.length) {
       items.push(null, ['Recent Machines', () => {}, '', false])
       for (const host of this.recent.machines.slice(0, 8))
@@ -273,16 +314,20 @@ export class Connection {
     return items
   }
 
-  menu(withRetention = false): Item[] {
+  menu(source: 'endpoint' | 'palette' | 'file' = 'file'): Item[] {
     if (!this.endpoint) return [['Connect to SSH Host…', () => this.dialogOpen()]]
     const items: Item[] = []
     if (this.attached) items.push(['Disconnect & Keep Session', () => this.detach()])
     if (this.connected) items.push(['Open Remote Folder or File…', () => this.browse()])
     else items.push(['Reconnect', () => this.retryNow(), '', !this.connecting])
+    if (source !== 'file')
+      items.push(['Active Sessions…', () => this.sessions.show(this.remote!), '', this.connected])
+    if (!ipad && source === 'endpoint')
+      items.push(['Open Another Window in SSH', () => win.createSSH().catch(report)])
     if (this.timer) items.push(['Stop Retrying', () => this.pause()])
     if (this.established && !this.attached)
       items.push(['Start New Session…', () => this.fresh(), '', !this.connecting])
-    if (withRetention && this.current) {
+    if (source !== 'file' && this.current) {
       items.push(null)
       for (const [seconds, text] of durations)
         items.push([
@@ -301,7 +346,7 @@ export class Connection {
         '',
         !this.updating,
       ])
-    items.push(['Close Remote Connection', () => this.local()])
+    items.push([ipad ? 'Change SSH Host…' : 'Close Remote Connection', () => this.local()])
     return items
   }
   private dismissNotice() {
@@ -354,18 +399,21 @@ export class Connection {
     byId('cancel-retry').hidden = !this.timer
   }
 
-  private async connect(fresh = false, choice?: Selection) {
-    if (!this.remote || (this.attached && !choice) || this.connecting || this.closing) return
+  private async connect(mode: 'startup' | 'choose' | 'fresh' | 'reclaim' | 'reconnect', choice?: Selection) {
+    if (!this.remote || this.background || (this.attached && !choice) || this.connecting || this.closing)
+      return
     const replacing = this.established && !!choice
     this.connecting = true
+    this.sessions.hide()
     if (!replacing) {
       clearTimeout(this.timer)
       this.timer = 0
-      this.manual = false
-      this.status((this.established && !fresh ? 'Reconnecting to ' : 'Connecting to ') + this.remote + '…')
+      this.manual = mode === 'reclaim'
+      this.status(
+        (this.established && mode !== 'fresh' ? 'Reconnecting to ' : 'Connecting to ') + this.remote + '…',
+      )
     }
     try {
-      const mode = choice ? 'choose' : fresh ? 'fresh' : this.established ? 'reconnect' : 'startup'
       const ws = await selectWorkspace(mode, { choice }, this.leave)
       if (!ws || 'focused' in ws) {
         if (ws && !this.established) await win.destroy()
@@ -387,7 +435,10 @@ export class Connection {
       if (focus && !ws.only) this.openFile(focus)
     } catch (e) {
       this.connecting = false
-      if (this.attached || replacing) report(e)
+      if (choice?.session && !this.established) {
+        report(e)
+        await this.home()
+      } else if (this.attached || replacing) report(e)
       else this.retry(String(e))
     } finally {
       this.connecting = false
@@ -396,9 +447,19 @@ export class Connection {
 
   private retry(reason: string) {
     if (this.closing) return
+    if (reason === 'Session moved to another device.') {
+      clearTimeout(this.timer)
+      this.timer = 0
+      this.manual = true
+      this.status(reason + ' Reconnect to switch back.')
+      return
+    }
     const delay = Math.min(30, 2 ** Math.min(5, this.attempts++))
     if (
       !this.manual &&
+      !this.background &&
+      !reason.startsWith('SSH host key') &&
+      !reason.startsWith('SSH login refused') &&
       !reason.startsWith('SSH reports Windows') &&
       !reason.startsWith('Detected ') &&
       !reason.includes('expired') &&
@@ -409,7 +470,7 @@ export class Connection {
       // Cancelling it or focusing another window keeps this session's retry.
       const attempt = () => {
         if (this.connecting) this.timer = window.setTimeout(attempt, 1000)
-        else void this.connect()
+        else void this.connect('reconnect')
       }
       this.timer = window.setTimeout(attempt, delay * 1000)
       reason += ' · Retrying in ' + delay + 's'
@@ -419,6 +480,7 @@ export class Connection {
   private lost(reason: string) {
     if (!this.attached || this.closing) return
     this.attached = false
+    this.sessions.hide()
     this.dismissNotice()
     this.suspend()
     this.deadline = performance.now() + this.retention * 1000
@@ -447,15 +509,26 @@ export class Connection {
       'Existing terminals cannot be recovered in a new session. Open editors and unsaved text will be kept.',
       'Start new session',
     )
-    if (ok !== null) await this.connect(true)
+    if (ok !== null) await this.connect('fresh')
   }
   private async local() {
     if (!this.endpoint || this.closing || !(await this.leave())) return
     try {
+      if (ipad) {
+        this.closing = true
+        document.body.inert = true
+        clearTimeout(this.timer)
+        if (this.attached) {
+          await Promise.race([rpc('detach').catch(() => {}), new Promise((r) => setTimeout(r, 1500))])
+        }
+        return await win.destroy()
+      }
       await switchWindow()
       await this.end()
       await win.destroy()
     } catch (e) {
+      this.closing = false
+      if (ipad) document.body.inert = false
       report(e)
     }
   }

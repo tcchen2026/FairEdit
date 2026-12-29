@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": { "@tauri-apps/api/core": ["./index.ts"] }
+  },
+  "include": ["../frontend", "./index.ts"]
+}

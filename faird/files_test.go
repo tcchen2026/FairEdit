@@ -133,6 +133,111 @@ func TestReadWindowAt64BitOffset(t *testing.T) {
 		t.Errorf("expected conflict, got %v", e)
 	}
 }
+
+func TestLogHintIsOptInAndOnlyForTextViewers(t *testing.T) {
+	dir := t.TempDir()
+	w := fixture(t, dir)
+	w.remote = true
+	header := "2026-12-29T10:22:35.123 INFO job started\n[WARN] warning\n2026/12/29 10:22:37 job finished\n"
+	large := strings.Repeat("entry\n", remoteEditLimit/6+1)
+	for _, tc := range []struct {
+		name, content, mode string
+		hint                bool
+	}{
+		{"large.txt", header + large, "viewer", true},
+		{"stdout", strings.Repeat("Dec  8 04:09:05 host worker[541]: started\n", 3) + large, "viewer", true},
+		{"events.ndjson", strings.Repeat(`{"level":"warn","msg":"retry"}`+"\n", 3) + large, "viewer", true},
+		{"records", strings.Repeat(`{"@timestamp":"2026-12-29T04:05:06Z"}`+"\n", 3) + large, "viewer", true},
+		{"jobs.jsonl", strings.Repeat(`{"level":5,"time":42}`+"\n", 3) + large, "viewer", false},
+		{"small.log", header, "editor", false},
+		{"other.txt", "2026-12-29 10:22:35 Document\n" + large, "viewer", false},
+		{"binary.log", "\x7fELF" + header + large, "hex", false},
+	} {
+		put(t, filepath.Join(dir, tc.name), []byte(tc.content))
+		for _, request := range []bool{false, true} {
+			m, err := w.document(Args{Path: tc.name, LogHint: request})
+			_, hint := m["logHint"]
+			if err != nil || m["mode"] != tc.mode || hint != (request && tc.hint) || hint && m["logHint"] != true {
+				t.Fatalf("%s: mode %v, hint %v, error %v", tc.name, m["mode"], m["logHint"], err)
+			}
+		}
+	}
+}
+
+func TestAppendOnlyReadsAndFindUseOnePrefix(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "service.log")
+	original := strings.Repeat("entry\n", 50000) + "last"
+	put(t, path, []byte(original))
+	w := fixture(t, path)
+	w.remote = true
+	doc, err := w.document(Args{Path: "service.log"})
+	if err != nil || doc["mode"] != "viewer" {
+		t.Fatal(err)
+	}
+	size := int64(len(original))
+	a := Args{Path: "service.log", AppendLimit: &size, Offset: size - 4, Length: 128}
+	f, before, err := w.fileInfo(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	put(t, path, []byte(original+"-new\n"))
+	if err := a.checkRead(f, before); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(checkVersion(f, before), conflict) {
+		t.Fatal("ordinary reads still need an unchanged version")
+	}
+	window, err := w.window(a)
+	if err != nil || string(window["bytes"].([]byte)) != "last" {
+		t.Fatal("read crossed the old end", err)
+	}
+	a.Offset, a.Query = 0, "last"
+	hit, err := w.findInFile(a)
+	if err != nil || hit.(M)["match"] != size-4 {
+		t.Fatal(hit, err)
+	}
+	a.Query = "last-new"
+	hit, err = w.findInFile(a)
+	if err != nil || hit.(M)["match"] != -1 {
+		t.Fatal("search crossed the old end", hit, err)
+	}
+	strict := Args{Path: a.Path, Version: doc["version"].(string), Query: a.Query}
+	if _, err = w.window(strict); !errors.Is(err, conflict) {
+		t.Fatal("ordinary read accepted a changed file")
+	}
+	if _, err = w.findInFile(strict); !errors.Is(err, conflict) {
+		t.Fatal("ordinary search accepted a changed file")
+	}
+	now, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	both := a
+	both.Version = version(now)
+	if _, err = w.window(both); err == nil {
+		t.Fatal("an append limit must not override an explicit version")
+	}
+	put(t, path, nil)
+	if a.checkRead(f, before) == nil {
+		t.Fatal("missed a truncation during a read")
+	}
+	if _, err = w.window(a); err == nil {
+		t.Fatal("read accepted a truncated prefix")
+	}
+	if _, err = w.findInFile(a); err == nil {
+		t.Fatal("search accepted a truncated prefix")
+	}
+	size = 0
+	if empty, err := w.window(a); err != nil || len(empty["bytes"].([]byte)) != 0 {
+		t.Fatal(empty, err)
+	}
+	size = -1
+	if _, err = w.window(a); err == nil {
+		t.Fatal("negative limit accepted")
+	}
+}
+
 func TestSafeSave(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "edit.txt")

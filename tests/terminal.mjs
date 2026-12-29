@@ -3,6 +3,89 @@ import assert from 'node:assert/strict'
 import { TerminalInput } from '../frontend/src/terminalInput.ts'
 import { TerminalStreams } from '../frontend/src/terminalStreams.ts'
 import { offeredText } from '../frontend/src/terminalClipboard.ts'
+import { terminalPathAt, pathAtCell } from '../frontend/src/terminalPaths.ts'
+
+test('terminal locations stay under the current workspace root', () => {
+  const find = (text, at = 0, root = '/srv/project') =>
+    terminalPathAt(text, at, root, (name) => name === 'src')
+  for (const [text, path, line, column] of [
+    ['src/main.ts:17:6:', 'src/main.ts', 17, 6],
+    ['src/main.ts:17:6:message', 'src/main.ts', 17, 6],
+    ['src/main.ts:17:message', 'src/main.ts', 17, 1],
+    ['`src/main.ts:17:6`', 'src/main.ts', 17, 6],
+    ['./src/main.ts(8,5)', 'src/main.ts', 8, 5],
+    ['"/srv/project/data file.txt":3', 'data file.txt', 3, 1],
+    ['"lib/app.py", line 7', 'lib/app.py', 7, 1],
+    ['.env', '.env'],
+    ['Makefile', 'Makefile'],
+    ['src', 'src'],
+    ['src/', 'src'],
+    ['src/file.rs#L91', 'src/file.rs', 91, 1],
+    ['a/\u5b50\u76ee\u5f55/\u7f16\u8bd1.py', 'a/\u5b50\u76ee\u5f55/\u7f16\u8bd1.py'],
+  ]) {
+    const start = 'see ('.length
+    const hit = find('see (' + text + ')', start + 1)
+    assert.ok(hit, text)
+    assert.deepEqual([hit.path, hit.line, hit.column], [path, line, column], text)
+  }
+  assert.equal(find('foo.ts bar.js', 8).path, 'bar.js')
+  assert.equal(find('foo.ts bar.js', 6), undefined)
+  assert.equal(find('src/main.ts:17:message', 17), undefined)
+  assert.equal(find('C:\\Src\\App\\main.c:3', 6, 'c:\\src\\app').path, 'main.c')
+  assert.equal(find('foo\\main.c:3', 6, 'c:\\src\\app').path, 'foo/main.c')
+  for (const text of [
+    'hello',
+    '127.0.0.1:3000',
+    'localhost:8080',
+    '../main.ts',
+    './src/../../a.ts',
+    'src/..',
+    '/srv/project2/file.js',
+    '/other/lib/a.ts',
+    'C:\\Src\\App\\main.c',
+    'https://example.com/src/a.ts',
+    'file:///srv/project/a.ts',
+    'ssh://srv/project/a.ts',
+    '//example.com/file',
+    '~/file.js',
+    './.git/config',
+    '.git/config',
+    'src//file.c',
+    'bad.ts:0:1',
+    'bad.ts:1:0',
+    'src/\u202etest.js',
+    'src/a\u0000.ts',
+    '$HOME/bad.ts',
+  ]) {
+    for (let i = 0; i < text.length; i++) assert.equal(find(text, i), undefined, text)
+  }
+  assert.equal(find('d:\\src\\app\\main.c', 11, 'c:\\src\\app'), undefined)
+  assert.equal(find('..\\file.c', 5, 'c:\\src\\app'), undefined)
+})
+
+test('a wrapped terminal path maps wide and combining characters back to xterm columns', () => {
+  const nav = { root: () => '/srv', known: () => false }
+  const rows = [
+    ['\u65e5', null, ' ', 's', 'r', 'c', '/', 'e\u0301'],
+    ['\u4e2d', null, '.', 't', 's', ':', '2', ' '],
+  ]
+  const buffer = {
+    getNullCell: () => ({}),
+    getLine: (y) =>
+      rows[y] && {
+        isWrapped: y === 1,
+        getCell: (i, c = {}) =>
+          Object.assign(c, {
+            getChars: () => rows[y][i],
+            getWidth: () => (rows[y][i] === null ? 0 : rows[y][i + 1] === null ? 2 : 1),
+            isInvisible: () => 0,
+          }),
+      },
+  }
+  const hit = pathAtCell(buffer, 8, 1, 1, nav)
+  assert.deepEqual(hit, { path: 'src/e\u0301\u4e2d.ts', start: 3, end: 15, line: 2, column: 1 })
+  assert.equal(pathAtCell(buffer, 8, 0, 2, nav), undefined)
+})
 
 function delayed() {
   const sent = []

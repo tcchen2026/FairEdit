@@ -85,10 +85,16 @@ def check(arch, emulator, folder, data, label):
         assert info["text"] == "example\n"
         sample.request("save", path=source.name, encoding="UTF-8", version=info["version"], text="new text\n")
         assert source.read_text() == "new text\n"
-        large = sample.request("open", path="log.txt")
-        assert large["mode"] == "viewer" and "text" not in large
+        large = sample.request("open", path="log.txt", logHint=True)
+        assert large["mode"] == "viewer" and large["logHint"] and "text" not in large
         view = sample.request("read", path="log.txt", offset=1 << 40, length=4, version=large["version"])
         assert base64.b64decode(view["bytes"]) == b"tail"
+        # A paused reader saw only "ta" before the final two bytes arrived.
+        limit = (1 << 40) + 2
+        view = sample.request("read", path="log.txt", offset=1 << 40, length=4, appendLimit=limit)
+        assert base64.b64decode(view["bytes"]) == b"ta"
+        hit = sample.request("findInFile", path="log.txt", offset=1 << 40, query="tail", appendLimit=limit)
+        assert hit["match"] == -1
     finally:
         sample.close()
     # Invoke the worker explicitly. User-mode QEMU may not have binfmt_misc
@@ -115,7 +121,7 @@ if __name__ == "__main__":
         repo = root / "project"
         repo.mkdir()
         with (repo / "log.txt").open("wb") as log:
-            log.write(b"line\n" * 4096)
+            log.write(b"INFO log entry\n" * 2048)
             log.seek(1 << 40)
             log.write(b"tail")
         (repo / "test.txt").write_text("example\n")
